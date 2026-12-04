@@ -37,9 +37,6 @@ export const RATE_LIMIT_BINDINGS = Object.freeze({
   write: "WA_WRITE_RATE_LIMITER",
 });
 
-export const TURNSTILE_SITEVERIFY_URL =
-  "https://challenges.cloudflare.com/turnstile/v0/siteverify";
-
 // The accounts-site session table and cookie: sessions live ONLY in
 // wa_sso_sessions (migration 0001) and the cookie stays on the accounts
 // host — each member site keeps its own local session (the sign-off's
