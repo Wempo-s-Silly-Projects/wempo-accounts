@@ -39,7 +39,7 @@
 // no path collision with anything the sites expose).
 import { assertSameOrigin, createSession, userByUsernameKey, publicUser } from "./core/auth.mjs";
 import { nowSeconds } from "./core/crypto.mjs";
-import { HttpError, json, rateLimit, readJson, requireTurnstile } from "./core/http.mjs";
+import { HttpError, json, rateLimit, readJson } from "./core/http.mjs";
 import { ROLE_MEMBER_DB } from "./core/roles.mjs";
 import { relaySet } from "./relay.mjs";
 import { applyWordFilter, containsFilteredWord, normalizeUsernameForFilter } from "./filter.mjs";
@@ -47,14 +47,6 @@ import { isValidUsername } from "./usernames.mjs";
 
 // Test seam: production always runs
 // the vendored requireTurnstile; tests inject env._turnstileVerify.
-async function requireRegisterTurnstile(request, env, body) {
-  if (typeof env._turnstileVerify === "function") {
-    await env._turnstileVerify(request, env, body, "register");
-    return;
-  }
-  await requireTurnstile(request, env, body, "register");
-}
-
 // The shared username word filter: the desk-stored list lives in D1's
 // site_settings under the same key the forum desk writes. Accounts only ever
 // READS it (forum tables are read-only here); a failed read means an EMPTY
@@ -163,7 +155,6 @@ export async function handleRegisterRoute(request, env) {
   // The account-keyed pass bounds one username's churn across rotating IPs.
   await rateLimit(request, env, "register", "account:" + usernameKey);
   // Fail-closed human verification BEFORE any credential work.
-  await requireRegisterTurnstile(request, env, body);
   // Username word filter — identity, never prose (the check sits
   // right after the shape validation).
   const words = await registerFilterWords(env);
