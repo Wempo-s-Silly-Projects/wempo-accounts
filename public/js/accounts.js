@@ -8,7 +8,6 @@
 // most). The dialog idiom (self-remove on close) is not needed here: phase 1
 // renders in-page states only.
 import { el } from "./dom.js";
-import { addTurnstileSlot, renderTurnstileSlots, takeTurnstileToken, refreshTurnstile } from "./turnstile.js";
 
 const app = document.getElementById("app");
 
@@ -56,7 +55,6 @@ function toggleTheme() {
   const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
   localStorage.setItem(THEME_KEY, next);
   applyTheme(next);
-  refreshTurnstile();
 }
 
 // --- shared bits ---------------------------------------------------------------
@@ -153,24 +151,14 @@ function loginView() {
     error,
     submit,
   );
-  addTurnstileSlot(form, "login");
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (signingIn) return;
     error.hidden = true;
-    let turnstileToken;
-    try {
-      turnstileToken = takeTurnstileToken(form);
-    } catch (why) {
-      error.textContent = why.message;
-      error.hidden = false;
-      return;
-    }
     const payload = {
       username: username.value,
       password: password.value,
-      "cf-turnstile-response": turnstileToken,
     };
     if (totp.value.trim()) payload.totp = totp.value.trim();
     signingIn = true;
@@ -198,11 +186,9 @@ function loginView() {
       error.textContent =
         status === 200 ? "Something went wrong." : (data && data.error) || "The username or password is incorrect.";
       error.hidden = false;
-      renderTurnstileSlots(form).catch(() => {});
     } catch {
       error.textContent = "The login service could not be reached. Try again.";
       error.hidden = false;
-      renderTurnstileSlots(form).catch(() => {});
     } finally {
       submit.disabled = false;
       if (submit.textContent === "Signing in…") submit.textContent = "Sign in";
@@ -210,7 +196,6 @@ function loginView() {
     }
   });
 
-  renderTurnstileSlots(form).catch(() => {});
   return form;
 }
 
@@ -261,20 +246,11 @@ function registerView() {
     submit,
     el("p", { class: "form-swap" }, switchToSignIn),
   );
-  addTurnstileSlot(form, "register");
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (signingIn) return;
     error.hidden = true;
-    let turnstileToken;
-    try {
-      turnstileToken = takeTurnstileToken(form);
-    } catch (why) {
-      error.textContent = why.message;
-      error.hidden = false;
-      return;
-    }
     signingIn = true;
     submit.disabled = true;
     submit.textContent = "Making your account…";
@@ -282,7 +258,6 @@ function registerView() {
       const { status, data } = await postJson("/api/register", {
         username: username.value,
         password: password.value,
-        "cf-turnstile-response": turnstileToken,
       });
       if (status === 201 && data && data.user) {
         csrfToken = data.csrfToken;
@@ -291,11 +266,9 @@ function registerView() {
       }
       error.textContent = (data && data.error) || "Account creation failed.";
       error.hidden = false;
-      renderTurnstileSlots(form).catch(() => {});
     } catch {
       error.textContent = "The account service could not be reached. Try again.";
       error.hidden = false;
-      renderTurnstileSlots(form).catch(() => {});
     } finally {
       submit.disabled = false;
       if (submit.textContent === "Making your account…") submit.textContent = "Make Account";
@@ -303,7 +276,6 @@ function registerView() {
     }
   });
 
-  renderTurnstileSlots(form).catch(() => {});
   return form;
 }
 
