@@ -40,7 +40,7 @@
 import { assertSameOrigin, createSession, userByUsernameKey, publicUser } from "./core/auth.mjs";
 import { nowSeconds } from "./core/crypto.mjs";
 import { HttpError, json, rateLimit, readJson } from "./core/http.mjs";
-import { ROLE_MEMBER_DB } from "./core/roles.mjs";
+import { ROLE_USER_DB } from "./core/roles.mjs";
 import { relaySet } from "./relay.mjs";
 import { applyWordFilter, containsFilteredWord, normalizeUsernameForFilter } from "./filter.mjs";
 import { isValidUsername } from "./usernames.mjs";
