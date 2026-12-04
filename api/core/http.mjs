@@ -20,11 +20,10 @@
 // header set, rate limiting, TURNSTILE verification, bounded JSON reading.
 // Shared shape with the forum's request glue, with Accounts' substitutions:
 // the WA_* limiter map (constants.mjs) and a login-specific expected action.
-import { RATE_LIMIT_BINDINGS, TURNSTILE_SITEVERIFY_URL } from "../../constants.mjs";
+import { RATE_LIMIT_BINDINGS } from "../../constants.mjs";
 import { sha256Hex } from "./crypto.mjs";
 
 export const MAX_JSON_BYTES = 16 * 1024;
-const TURNSTILE_TOKEN_MAX_LENGTH = 2048;
 
 export class HttpError extends Error {
   constructor(status, message, headers = {}) {
@@ -46,13 +45,6 @@ export function securityHeaders(headers = new Headers()) {
   result.set("Cross-Origin-Opener-Policy", "same-origin");
   // The login page is script-src 'self'; challenges.cloudflare.com is
   // allowed ONLY for the Turnstile widget (script/frame/connect).
-  result.set(
-    "Content-Security-Policy",
-    "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; " +
-    "img-src 'self' data:; connect-src 'self' https://challenges.cloudflare.com; " +
-    "frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; " +
-    "form-action 'self'; frame-ancestors 'none'",
-  );
   return result;
 }
 
@@ -85,48 +77,6 @@ export async function rateLimit(request, env, scope, actor = "") {
 // BEFORE any siteverify call; a siteverify error is a 403 too — the route
 // never degrades to allowing a request through. The hostname check matches
 // the TURNSTILE_HOSTNAMES allowlist (a `*.suffix` entry admits its children).
-export async function requireTurnstile(request, env, body, expectedAction) {
-  const secret = env.TURNSTILE_SECRET;
-  const hostnames = String(env.TURNSTILE_HOSTNAMES || "")
-    .split(",")
-    .map((hostname) => hostname.trim())
-    .filter(Boolean);
-  const token = typeof body["cf-turnstile-response"] === "string" ? body["cf-turnstile-response"] : "";
-  if (!secret || hostnames.length === 0 || !token || token.length > TURNSTILE_TOKEN_MAX_LENGTH) {
-    throw new HttpError(403, "Human verification is required.");
-  }
-  let result;
-  try {
-    const response = await fetch(TURNSTILE_SITEVERIFY_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      signal: AbortSignal.timeout(10_000),
-      body: new URLSearchParams({
-        secret,
-        response: token,
-        remoteip: request.headers.get("CF-Connecting-IP") || "",
-      }),
-    });
-    if (!response.ok) throw new Error("siteverify responded with " + response.status);
-    result = await response.json();
-  } catch (error) {
-    if (error instanceof HttpError) throw error;
-    console.error("Turnstile siteverify request failed:", error && error.name ? error.name : "UnknownError");
-    throw new HttpError(403, "Human verification could not be completed. Please try again.");
-  }
-  const verifiedHostname = typeof result.hostname === "string" ? result.hostname.trim().toLowerCase() : "";
-  const hostnameAllowed = hostnames.some((configured) => {
-    const expected = configured.toLowerCase();
-    if (expected.startsWith("*.")) {
-      const suffix = expected.slice(1);
-      return verifiedHostname.length > suffix.length && verifiedHostname.endsWith(suffix);
-    }
-    return verifiedHostname === expected;
-  });
-  if (!result.success || result.action !== expectedAction || !hostnameAllowed) {
-    throw new HttpError(403, "Human verification failed. Please try again.");
-  }
-}
 
 export async function readLimitedBody(request, maximum) {
   const declared = Number(request.headers.get("Content-Length") || 0);
