@@ -27,10 +27,9 @@
 // revocation routes (api/manage.mjs) plus the forum's token-gated relay leg
 // for the member sites' shared `sessions` table.
 import { handleAccountRoutes } from "./api/accounts.mjs";
-import { handleOAuthPublicRoutes } from "./api/oauth.mjs";
 import { HttpError, json, rateLimit, securityHeaders } from "./api/core/http.mjs";
 
-export { requireTurnstile, rateLimit, readJson } from "./api/core/http.mjs";
+export { rateLimit, readJson } from "./api/core/http.mjs";
 export { createSession } from "./api/core/auth.mjs";
 export { relayVerify, relaySet, relayRevokeAll } from "./api/relay.mjs";
 export { verifyTotpCode, totpAt } from "./api/core/totp.mjs";
