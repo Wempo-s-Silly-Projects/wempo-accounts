@@ -44,8 +44,6 @@ import { handleRegisterRoute } from "./register.mjs";
 import { handleSsoRoutes } from "./sso.mjs";
 import { handleManageRoutes } from "./manage.mjs";
 import { isValidUsername } from "./usernames.mjs";
-import { handleOAuthClientRoutes } from "./oauth-clients.mjs";
-import { handleOAuthApiRoutes } from "./oauth.mjs";
 
 // Test seam: real deployments always run the
 // vendored requireTurnstile, which calls Cloudflare's siteverify endpoint.
