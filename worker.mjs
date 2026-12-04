@@ -105,12 +105,6 @@ export default {
         },
       }));
     }
-    try {
-      const oauthResponse = await handleOAuthPublicRoutes(request, env);
-      if (oauthResponse) return oauthResponse;
-    } catch (error) {
-      return apiError(error);
-    }
     if (url.pathname.startsWith("/api/")) {
       try {
         return await routeApi(request, env, ctx);
