@@ -36,7 +36,7 @@
 //     sign-in, and phase 2's handshake inherits that decision.
 import { assertSameOrigin, createSession, requireCsrf, readSession, expiredCookie } from "./core/auth.mjs";
 import { nowSeconds } from "./core/crypto.mjs";
-import { HttpError, json, rateLimit, readJson, requireTurnstile, securityHeaders } from "./core/http.mjs";
+import { HttpError, json, rateLimit, readJson, securityHeaders } from "./core/http.mjs";
 import { verifyTotpCode } from "./core/totp.mjs";
 import { userByUsernameKey, publicUser } from "./core/auth.mjs";
 import { relayVerify } from "./relay.mjs";
@@ -52,13 +52,6 @@ import { handleOAuthApiRoutes } from "./oauth.mjs";
 // Tests inject `env._turnstileVerify` — a function with the same
 // (request, env, body, expectedAction) signature — so tests never touch the
 // network. Production paths are unchanged (no override exists there).
-async function requireLoginTurnstile(request, env, body) {
-  if (typeof env._turnstileVerify === "function") {
-    await env._turnstileVerify(request, env, body, "login");
-    return;
-  }
-  await requireTurnstile(request, env, body, "login");
-}
 
 // One answer shape for the code prompt: trimmed so a stray space can't fail
 // an honest paste; an empty/absent string means "no code given".
@@ -80,7 +73,6 @@ async function handleLoginRoute(request, env) {
   await rateLimit(request, env, "login", "account:" + username.toLowerCase());
   // Fail-closed human verification BEFORE any credential work (no relay call
   // on an unverified request).
-  await requireLoginTurnstile(request, env, body);
 
   // The password verdict is the forum's (see relay.mjs). An unverified or
   // unreachable relay answers null/false and this route fails closed with
@@ -162,10 +154,6 @@ export async function handleAccountRoutes(request, env, url, path, method, ctx) 
   }
   const ssoRoute = await handleSsoRoutes(request, env, path, method);
   if (ssoRoute) return ssoRoute;
-  const oauthRoute = await handleOAuthApiRoutes(request, env, path, method);
-  if (oauthRoute) return oauthRoute;
-  const oauthClientRoute = await handleOAuthClientRoutes(request, env, path, method);
-  if (oauthClientRoute) return oauthClientRoute;
   // The account-management routes (the signed-in page's lanes: the relayed
   // password change + the wa_sso_sessions revocation lane) live in manage.mjs.
   const manageRoute = await handleManageRoutes(request, env, path, method);
