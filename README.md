@@ -10,8 +10,8 @@ account here, sign in here, and Accounts signs you into
 ## What you can do
 
 - **Make an account** — pick a username and password. The forum's username
-  rules and word filter apply, and a Turnstile check keeps bots out.
-- **Sign in** — username and password behind a Turnstile check. If your
+  rules and word filter apply.
+- **Sign in** — username and password with rate limiting. If your
   account has two-factor authentication turned on, Accounts asks for your
   6-digit code as a second step.
 - **Change your password** — you confirm your current password first.
@@ -27,8 +27,9 @@ two-factor turned on.
 
 ## How the forum hands off to Accounts
 
-1. The forum sends you to
-   `https://accounts.wempos-forum.com/?return=https://wempos-forum.com`.
+1. The production Forum or beta Forum sends you to Accounts with its own
+   exact return origin (`https://wempos-forum.com` or
+   `https://beta.wempos-forum.com`).
 2. You sign in (or make an account). The page then calls
    `POST /api/sso/ticket` with that `return` value. Accounts only accepts a
    `return` that exactly matches an allowed site origin — no partial or
@@ -85,7 +86,7 @@ pnpm test
 
 ## Secrets and deploys
 
-The secrets (Turnstile keys and the relay token) are held by the owner.
+The relay token is held by the owner.
 For local runs, put the values you need in a `.dev.vars` file at the repo
 root. It is git-ignored — never commit it and never print its contents.
 

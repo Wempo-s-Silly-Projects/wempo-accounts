@@ -17,9 +17,8 @@
 // see <https://www.gnu.org/licenses/>
 
 // Wempo Accounts constants: the rate-limit scope → binding map (the WA_*
-// limiters in wrangler.toml, ids in a fresh range), the Cloudflare
-// Turnstile siteverify URL (read by the http.mjs Turnstile gate), and the
-// phase-2 handshake constants.
+// limiters in wrangler.toml, ids in a fresh range) and the phase-2
+// handshake constants.
 export const RATE_LIMIT_BINDINGS = Object.freeze({
   login: "WA_LOGIN_RATE_LIMITER",
   register: "WA_REGISTER_RATE_LIMITER",
@@ -52,6 +51,7 @@ export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
 // `wa_login_tickets` row's expires_at is at most this many seconds past mint.
 export const SSO_RETURN_ALLOWLIST = Object.freeze([
   "https://wempos-forum.com",
+  "https://beta.wempos-forum.com",
 ]);
 export const SSO_TICKET_TTL_SECONDS = 60;
 
@@ -64,4 +64,5 @@ export const SSO_TICKET_TTL_SECONDS = 60;
 // to no allowlisted origin redeems nothing (unknown/absent → the shared 410).
 export const SSO_TICKET_SITE_BY_WORKER = Object.freeze({
   "wempos-forum": "https://wempos-forum.com",
+  "wempos-forum-beta": "https://beta.wempos-forum.com",
 });

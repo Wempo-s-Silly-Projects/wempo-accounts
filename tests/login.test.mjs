@@ -18,14 +18,13 @@
 
 // POST /api/login — the phase-1 credential path. Pins: relay wiring (the
 // password verdict is the FORUM worker's; a degraded relay fails closed),
-// Turnstile fail-closed, the shared 401s, the TOTP gate (200 ask → verify →
+// the shared 401s, the TOTP gate (200 ask → verify →
 // one shared 401), the strict limiter tiers, request-shape and same-origin
 // gates, and the session mint (cookie + CSRF + wa_-only writes).
 import test from "node:test";
 import assert from "node:assert/strict";
 
 import { dbFor, dispatch, limiters, loginRequest, usersRow } from "./harness.mjs";
-import { HttpError } from "../api/core/http.mjs";
 import { base32Encode, totpAt } from "../api/core/totp.mjs";
 import { nowSeconds } from "../api/core/crypto.mjs";
 
@@ -64,16 +63,11 @@ function forumWorker(validFor, { fail = false } = {}) {
   };
 }
 
-function envFor(user, { forum, limiterFails, turnstile } = {}) {
+function envFor(user, { forum, limiterFails } = {}) {
   const env = { ...limiters(limiterFails) };
   env.FORUM_DB = dbFor(user);
   env.RELAY_TOKEN = RELAY_TOKEN;
   env.FORUM_WORKER = forum;
-  // Tests that pin the credential/TOTP path get the approving seam by
-  // default; `turnstile: null` deliberately installs NO seam so the test
-  // drives the vendored (fail-closed) requireTurnstile instead, exactly
-  // like a production deployment with the secret unset.
-  env._turnstileVerify = turnstile === undefined ? async () => {} : turnstile;
   return env;
 }
 
@@ -169,52 +163,6 @@ test("a degraded relay fails closed — and the forum binding is never asked wit
     envFor(usersRow(), { forum: refused }),
   );
   assert.equal(refusedResponse.status, 401);
-});
-
-test("Turnstile is fail-closed: the seam's refusal (or an unset secret) is a 403 BEFORE any relay call", async () => {
-  const forum = forumWorker({ wempos: REAL_PASSWORD });
-
-  // The test seam refuses: the route refuses equally and
-  // never reaches the credential step.
-  const env = envFor(usersRow(), {
-    forum,
-    turnstile: () => {
-      throw new HttpError(403, "Human verification is required.");
-    },
-  });
-  const body = { username: "wempos", password: REAL_PASSWORD, "cf-turnstile-response": "t" };
-  const response = await dispatch(loginRequest(body), env);
-  assert.equal(response.status, 403);
-  assert.deepEqual(await response.json(), { error: "Human verification is required." });
-  assert.equal(forum.calls().length, 0, "no password work rides an unverified request");
-
-  // No seam (production-like) and NO configured secret: the vendored check
-  // refuses before siteverify is even touched (fail-closed, no network).
-  const env2 = envFor(usersRow(), { forum, turnstile: null });
-  const response2 = await dispatch(
-    loginRequest({ username: "wempos", password: REAL_PASSWORD, "cf-turnstile-response": "t" }),
-    env2,
-  );
-  assert.equal(response2.status, 403);
-  assert.deepEqual(await response2.json(), { error: "Human verification is required." });
-});
-
-test("a verifying seam lets the login ride (the hook mirrors requireTurnstile's signature)", async () => {
-  const forum = forumWorker({ wempos: REAL_PASSWORD });
-  const seen = [];
-  const env = envFor(usersRow(), {
-    forum,
-    turnstile: async (request, env, body, action) => {
-      seen.push({ action, token: body["cf-turnstile-response"] });
-    },
-  });
-  const response = await dispatch(
-    loginRequest({ username: "wempos", password: REAL_PASSWORD, "cf-turnstile-response": "tok" }),
-    env,
-  );
-  assert.equal(response.status, 200);
-  assert.equal(seen.length, 1);
-  assert.equal(seen[0].action, "login");
 });
 
 test("request-shape and same-origin gates: 400 on a malformed body, 403 without a same origin", async () => {

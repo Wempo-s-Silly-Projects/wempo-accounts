@@ -17,7 +17,7 @@
 // see <https://www.gnu.org/licenses/>
 
 // Accounts routes (phase 1: scaffold + login): POST /api/login (password +
-// Turnstile + the TOTP second step), GET /api/me, POST /api/logout. The
+// the TOTP second step), GET /api/me, POST /api/logout. The
 // route/shape/status-code handling mirrors the forum's ordering
 // (the forum's session.mjs ordering: same-origin → rate limit → body
 // → TOTP branch → session mint), with three deliberate substitutions:
@@ -45,12 +45,6 @@ import { handleSsoRoutes } from "./sso.mjs";
 import { handleManageRoutes } from "./manage.mjs";
 import { isValidUsername } from "./usernames.mjs";
 
-// Test seam: real deployments always run the
-// vendored requireTurnstile, which calls Cloudflare's siteverify endpoint.
-// Tests inject `env._turnstileVerify` — a function with the same
-// (request, env, body, expectedAction) signature — so tests never touch the
-// network. Production paths are unchanged (no override exists there).
-
 // One answer shape for the code prompt: trimmed so a stray space can't fail
 // an honest paste; an empty/absent string means "no code given".
 function codeAnswer(value) {
@@ -69,8 +63,6 @@ async function handleLoginRoute(request, env) {
   }
   // The account-keyed pass bounds hammering one username from rotating IPs.
   await rateLimit(request, env, "login", "account:" + username.toLowerCase());
-  // Fail-closed human verification BEFORE any credential work (no relay call
-  // on an unverified request).
 
   // The password verdict is the forum's (see relay.mjs). An unverified or
   // unreachable relay answers null/false and this route fails closed with
