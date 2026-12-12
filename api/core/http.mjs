@@ -43,6 +43,11 @@ export function securityHeaders(headers = new Headers()) {
   result.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   result.set("Cross-Origin-Resource-Policy", "same-origin");
   result.set("Cross-Origin-Opener-Policy", "same-origin");
+  result.set(
+    "Content-Security-Policy",
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+      "connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
+  );
   return result;
 }
 

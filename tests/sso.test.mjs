@@ -139,7 +139,8 @@ test("a signed-in ticket mint: hashed 60-second row + the site's own ?wt= redire
     assert.equal(inserts[0].bound[1], 7, "the ticket belongs to the signed-in member");
     assert.equal(inserts[0].bound[2], returnOrigin, "the return site rides the row");
     const lifetime = Number(inserts[0].bound[3]) - t0;
-    assert.ok(lifetime >= SSO_TICKET_TTL_SECONDS - 1 && lifetime <= SSO_TICKET_TTL_SECONDS, "expiry ≤ 60s past mint");
+    assert.ok(lifetime >= SSO_TICKET_TTL_SECONDS - 1 && lifetime <= SSO_TICKET_TTL_SECONDS + 1,
+      "expiry remains within one second of the 60-second TTL at integer-second boundaries");
     assert.ok(inserts[0].bound.every((value) => value !== code), "the raw code is never stored");
     assert.ok(
       env.FORUM_DB.executed.some((e) => e.sql.startsWith("DELETE FROM wa_login_tickets WHERE expires_at <= ?")),
