@@ -139,7 +139,8 @@ test("a signed-in ticket mint: hashed 60-second row + the site's own ?wt= redire
     assert.equal(inserts[0].bound[1], 7, "the ticket belongs to the signed-in member");
     assert.equal(inserts[0].bound[2], returnOrigin, "the return site rides the row");
     const lifetime = Number(inserts[0].bound[3]) - t0;
-    assert.ok(lifetime >= SSO_TICKET_TTL_SECONDS - 1 && lifetime <= SSO_TICKET_TTL_SECONDS, "expiry ≤ 60s past mint");
+    assert.ok(lifetime >= SSO_TICKET_TTL_SECONDS - 1 && lifetime <= SSO_TICKET_TTL_SECONDS + 1,
+      "expiry remains within one second of the 60-second TTL at integer-second boundaries");
     assert.ok(inserts[0].bound.every((value) => value !== code), "the raw code is never stored");
     assert.ok(
       env.FORUM_DB.executed.some((e) => e.sql.startsWith("DELETE FROM wa_login_tickets WHERE expires_at <= ?")),
@@ -199,7 +200,7 @@ test("the ticket route is the browser's flow: same-origin is a gate (missing or 
       new Request(ORIGIN + "/api/sso/ticket", {
         method: "POST",
         headers: headerBag,
-        body: JSON.stringify({ return: SSO_RETURN_ALLOWLIST[1] }),
+        body: JSON.stringify({ return: "https://evil.example" }),
       }),
       env,
     );
@@ -248,6 +249,22 @@ test("a live redeem: ONE guarded UPDATE, identity read from the users row, never
   const identities = env.FORUM_DB.executed.filter((e) => e.sql.includes("JOIN users u"));
   assert.equal(identities.length, 1, "exactly one identity read, after the guarded update");
   assert.match(identities[0].sql, /SELECT u\.id, u\.username, u\.role/, "identity columns only");
+});
+
+test("the beta Forum worker redeems only beta-minted tickets", async () => {
+  const user = { id: 7, username: "wempos", role: "moderator" };
+  const env = redeemEnv({ user, ticketReturn: "https://beta.wempos-forum.com" });
+  const response = await dispatch(
+    redeemRequest("ab".repeat(32), { "X-Relay-Worker": "wempos-forum-beta" }),
+    env,
+  );
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { userId: 7, username: "wempos", role: "admin" });
+  const update = env.FORUM_DB.executed.find((e) => e.sql.startsWith("UPDATE wa_login_tickets"));
+  assert.ok(update);
+  assert.equal(update.bound[1], "wempos-forum-beta");
+  assert.equal(update.bound[4], "https://beta.wempos-forum.com");
 });
 
 test("an absent/junk worker stamp establishes nothing — the shared 410, no storage question asked", async () => {
@@ -394,8 +411,11 @@ test("source pin: tickets are stored hash-only and users is a read-only FK targe
   assert.equal(writes[2].startsWith('"UPDATE wa_login_tickets SET redeemed_at = ?'), true, "the redeem is THE guarded one");
 });
 
-test("the allowlist constants: exactly the forum origin, frozen, with the 60s ticket cap", async () => {
-  assert.deepEqual([...SSO_RETURN_ALLOWLIST], ["https://wempos-forum.com"]);
+test("the allowlist constants: production and beta Forum origins, frozen, with the 60s ticket cap", async () => {
+  assert.deepEqual([...SSO_RETURN_ALLOWLIST], [
+    "https://wempos-forum.com",
+    "https://beta.wempos-forum.com",
+  ]);
   assert.ok(Object.isFrozen(SSO_RETURN_ALLOWLIST), "the allowlist cannot be mutated at runtime");
   assert.equal(SSO_TICKET_TTL_SECONDS, 60, "the ticket lifetime cap is 60 seconds");
 });
@@ -406,8 +426,8 @@ test("the redeem worker-slug map exactly covers the allowlist — every slug red
     [...SSO_RETURN_ALLOWLIST].sort(),
     "the slug map's origins are exactly the allowlisted member sites",
   );
-  assert.deepEqual([...Object.keys(SSO_TICKET_SITE_BY_WORKER)].sort(), ["wempos-forum"],
-    "the constant-set slug is exactly the forum worker's");
+  assert.deepEqual([...Object.keys(SSO_TICKET_SITE_BY_WORKER)].sort(), ["wempos-forum", "wempos-forum-beta"],
+    "the constant-set slugs exactly cover production and beta Forum workers");
   for (const slug of Object.keys(SSO_TICKET_SITE_BY_WORKER)) {
     assert.match(slug, /^[A-Za-z0-9-]{1,64}$/, "every slug passes the same shape check redeemStamp applies");
   }

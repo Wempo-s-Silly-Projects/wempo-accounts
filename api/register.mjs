@@ -27,8 +27,8 @@
 // row whose hash no worker can verify must never survive).
 //
 // The ordering mirrors the login route exactly:
-//   same-origin → rate limits (IP then account-keyed) → Turnstile
-//   ("register" action, fail-closed) → username shape → the SHARED username
+//   same-origin → rate limits (IP then account-keyed) → username shape
+//   → the SHARED username
 //   word filter (site_settings, read-only here; api/filter.mjs is the
 //   shared filter module) → duplicate-username 409 → the INSERT →
 //   relaySet → auto-login (wa_sso_sessions) → the response, which the page
@@ -45,8 +45,6 @@ import { relaySet } from "./relay.mjs";
 import { applyWordFilter, containsFilteredWord, normalizeUsernameForFilter } from "./filter.mjs";
 import { isValidUsername } from "./usernames.mjs";
 
-// Test seam: production always runs
-// the vendored requireTurnstile; tests inject env._turnstileVerify.
 // The shared username word filter: the desk-stored list lives in D1's
 // site_settings under the same key the forum desk writes. Accounts only ever
 // READS it (forum tables are read-only here); a failed read means an EMPTY
@@ -114,7 +112,7 @@ async function storeUser(env, credentials) {
     const result = await env.FORUM_DB.prepare(
       "INSERT INTO users (username, username_key, password_salt, password_hash, role, bio, created_at) " +
         "VALUES (?, ?, ?, ?, ?, '', ?)",
-    ).bind(credentials.username, credentials.usernameKey, PLACEHOLDER_SALT, PLACEHOLDER_HASH, ROLE_MEMBER_DB, now).run();
+    ).bind(credentials.username, credentials.usernameKey, PLACEHOLDER_SALT, PLACEHOLDER_HASH, ROLE_USER_DB, now).run();
     return await env.FORUM_DB.prepare(
       "SELECT id, username, username_key, password_salt, password_hash, role, bio, " +
         "avatar_status, avatar_mime, avatar_updated_at, avatar_version, totp_enabled " +
@@ -154,7 +152,6 @@ export async function handleRegisterRoute(request, env) {
   const { username, usernameKey, password } = validateNewCredentials(body);
   // The account-keyed pass bounds one username's churn across rotating IPs.
   await rateLimit(request, env, "register", "account:" + usernameKey);
-  // Fail-closed human verification BEFORE any credential work.
   // Username word filter — identity, never prose (the check sits
   // right after the shape validation).
   const words = await registerFilterWords(env);

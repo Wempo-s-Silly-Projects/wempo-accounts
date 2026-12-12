@@ -50,19 +50,20 @@ nothing and the action fails closed.
 ## Sign-in
 
 1. Same-origin check, then the sign-in rate limits (by IP and by account).
-2. Turnstile check.
-3. Password check through the relay.
-4. If the account has two-factor turned on, the page re-submits with the
+2. Password check through the relay.
+3. If the account has two-factor turned on, the page re-submits with the
    6-digit code, which Accounts checks against the stored TOTP secret
    (with its own rate limit).
-5. A new `wa_sso_sessions` row and the `wempo_account_session` cookie
+4. A new `wa_sso_sessions` row and the `wempo_account_session` cookie
    (HttpOnly, SameSite=Lax, 30 days).
 
 Two-factor setup and backup codes are not part of Accounts today.
 
 ## Single sign-on to the forum
 
-1. The forum links to `/?return=https://wempos-forum.com`.
+1. The production Forum or beta Forum links to Accounts with its exact
+   return origin (`https://wempos-forum.com` or
+   `https://beta.wempos-forum.com`).
 2. After sign-in, the page posts that `return` to `/api/sso/ticket`. The
    value must exactly equal an entry in `SSO_RETURN_ALLOWLIST`
    (`constants.mjs`).

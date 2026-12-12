@@ -13,7 +13,6 @@ routes = [
 ]
 
 [vars]
-TURNSTILE_HOSTNAMES = "accounts.wempos-forum.com"
 VERSION = "1.0.0"
 
 [assets]
@@ -42,8 +41,8 @@ limit = 10
 period = 60
 
 # Make Account (§4b): account creation shares login's strict tier — the
-# Turnstile + INSERT + relay sequence is exactly the credential-weight
-# class a fresh account creation is.
+# INSERT + relay sequence is exactly the credential-weight class a fresh
+# account creation is.
 [[ratelimits]]
 name = "WA_REGISTER_RATE_LIMITER"
 namespace_id = "614202610144105"

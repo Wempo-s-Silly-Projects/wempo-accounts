@@ -19,8 +19,7 @@
 // POST /api/register — the §4b Make Account lane. Pins: the shared
 // users-row INSERT with the relay overwriting the hash (a degraded relay
 // deletes the placeholder and fails the registration closed; a refused set
-// is the forum's password rules 400), Turnstile fail-closed on the
-// "register" action, the shared username word filter (read-only
+// is the forum's password rules 400), the shared username word filter (read-only
 // site_settings), the duplicate-username 409, the limiter tiers, and the
 // auto-login mint (the page turns the response into the §2 ticket redirect).
 import test from "node:test";
@@ -52,14 +51,13 @@ function forumWorker({ verify = true, fail = false } = {}) {
   };
 }
 
-function envFor({ forum, limiterFails, turnstile } = {}) {
+function envFor({ forum, limiterFails } = {}) {
   const env = { ...limiters(limiterFails) };
   env.FORUM_DB = dbFor({
     id: 7, username: "wempos", username_key: "wempos", role: "member", totp_enabled: 0,
   }, null);
   env.RELAY_TOKEN = RELAY_TOKEN;
   env.FORUM_WORKER = forum;
-  env._turnstileVerify = turnstile === undefined ? async () => {} : turnstile;
   return env;
 }
 
@@ -129,21 +127,6 @@ test("a relay set the forum refused (400 over the binding) is the same fail-clos
   assert.ok(env.FORUM_DB.executed.some((e) =>
     e.sql.startsWith("DELETE FROM users WHERE id = ? AND password_hash = ?")),
   "the placeholder row is gone either way");
-});
-
-test("no Turnstile verdict (or a missing secret) is a 403 BEFORE any D1 write", async () => {
-  resetFilterCacheForTests();
-  const forum = forumWorker();
-  const env = envFor({ forum, turnstile: async () => {
-    throw new (await import("../api/core/http.mjs")).HttpError(403, "Human verification is required.");
-  } });
-  const response = await dispatch(
-    registerRequest({ username: "newmember", password: "a-fine-12-char-pass" }),
-    env,
-  );
-  assert.equal(response.status, 403);
-  assert.equal(env.FORUM_DB.executed.filter((e) => e.sql.includes("INSERT INTO users")).length, 0);
-  assert.equal(forum.calls().length, 0, "no credential call rides an unverified request");
 });
 
 test("the shared username word filter refuses a filtered username with the shared copy", async () => {

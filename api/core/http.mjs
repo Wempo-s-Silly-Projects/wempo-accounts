@@ -43,8 +43,11 @@ export function securityHeaders(headers = new Headers()) {
   result.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   result.set("Cross-Origin-Resource-Policy", "same-origin");
   result.set("Cross-Origin-Opener-Policy", "same-origin");
-  // The login page is script-src 'self'; challenges.cloudflare.com is
-  // allowed ONLY for the Turnstile widget (script/frame/connect).
+  result.set(
+    "Content-Security-Policy",
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+      "connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
+  );
   return result;
 }
 
@@ -71,12 +74,6 @@ export async function rateLimit(request, env, scope, actor = "") {
     });
   }
 }
-
-// Fail-closed human verification: an absent
-// secret, no configured hostnames, or a missing/oversized token is a 403
-// BEFORE any siteverify call; a siteverify error is a 403 too — the route
-// never degrades to allowing a request through. The hostname check matches
-// the TURNSTILE_HOSTNAMES allowlist (a `*.suffix` entry admits its children).
 
 export async function readLimitedBody(request, maximum) {
   const declared = Number(request.headers.get("Content-Length") || 0);
