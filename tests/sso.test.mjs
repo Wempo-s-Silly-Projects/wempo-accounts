@@ -415,7 +415,7 @@ test("the allowlist constants: production and beta Forum origins plus Wempo Chat
   assert.deepEqual([...SSO_RETURN_ALLOWLIST], [
     "https://wempos-forum.com",
     "https://beta.wempos-forum.com",
-    "https://wempos-chat-beta.itswempo.workers.dev",
+    "https://chat.wempos-forum.com",
   ]);
   assert.ok(Object.isFrozen(SSO_RETURN_ALLOWLIST), "the allowlist cannot be mutated at runtime");
   assert.equal(SSO_TICKET_TTL_SECONDS, 60, "the ticket lifetime cap is 60 seconds");
