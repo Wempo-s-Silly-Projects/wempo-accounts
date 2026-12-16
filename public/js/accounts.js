@@ -28,6 +28,7 @@ const ssoReturn = new URLSearchParams(window.location.search).get("return") || n
 // only gate; this map is a human label and nothing more.
 const SSO_SITE_NAMES = {
   "https://wempos-forum.com": "Wempo Forum",
+  "https://wempos-chat-beta.itswempo.workers.dev": "Wempo Chat",
 };
 
 // --- theme (dark-first) --------------------------------------------------------
