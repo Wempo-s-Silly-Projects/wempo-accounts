@@ -411,10 +411,11 @@ test("source pin: tickets are stored hash-only and users is a read-only FK targe
   assert.equal(writes[2].startsWith('"UPDATE wa_login_tickets SET redeemed_at = ?'), true, "the redeem is THE guarded one");
 });
 
-test("the allowlist constants: production and beta Forum origins, frozen, with the 60s ticket cap", async () => {
+test("the allowlist constants: production and beta Forum origins plus Wempo Chat beta, frozen, with the 60s ticket cap", async () => {
   assert.deepEqual([...SSO_RETURN_ALLOWLIST], [
     "https://wempos-forum.com",
     "https://beta.wempos-forum.com",
+    "https://wempos-chat-beta.itswempo.workers.dev",
   ]);
   assert.ok(Object.isFrozen(SSO_RETURN_ALLOWLIST), "the allowlist cannot be mutated at runtime");
   assert.equal(SSO_TICKET_TTL_SECONDS, 60, "the ticket lifetime cap is 60 seconds");
@@ -426,8 +427,8 @@ test("the redeem worker-slug map exactly covers the allowlist — every slug red
     [...SSO_RETURN_ALLOWLIST].sort(),
     "the slug map's origins are exactly the allowlisted member sites",
   );
-  assert.deepEqual([...Object.keys(SSO_TICKET_SITE_BY_WORKER)].sort(), ["wempos-forum", "wempos-forum-beta"],
-    "the constant-set slugs exactly cover production and beta Forum workers");
+  assert.deepEqual([...Object.keys(SSO_TICKET_SITE_BY_WORKER)].sort(), ["wempos-chat-beta", "wempos-forum", "wempos-forum-beta"],
+    "the constant-set slugs exactly cover the production and beta Forum workers and Wempo Chat beta");
   for (const slug of Object.keys(SSO_TICKET_SITE_BY_WORKER)) {
     assert.match(slug, /^[A-Za-z0-9-]{1,64}$/, "every slug passes the same shape check redeemStamp applies");
   }
