@@ -53,7 +53,7 @@ export const SSO_RETURN_ALLOWLIST = Object.freeze([
   "https://wempos-forum.com",
   "https://beta.wempos-forum.com",
   // Wempo Chat beta: employees sign in there with Wempo Accounts.
-  "https://wempos-chat-beta.itswempo.workers.dev",
+  "https://chat.wempos-forum.com",
 ]);
 export const SSO_TICKET_TTL_SECONDS = 60;
 
@@ -67,5 +67,5 @@ export const SSO_TICKET_TTL_SECONDS = 60;
 export const SSO_TICKET_SITE_BY_WORKER = Object.freeze({
   "wempos-forum": "https://wempos-forum.com",
   "wempos-forum-beta": "https://beta.wempos-forum.com",
-  "wempos-chat-beta": "https://wempos-chat-beta.itswempo.workers.dev",
+  "wempos-chat-beta": "https://chat.wempos-forum.com",
 });

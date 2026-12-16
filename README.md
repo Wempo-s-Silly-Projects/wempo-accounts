@@ -30,7 +30,7 @@ two-factor turned on.
 1. The production Forum or beta Forum sends you to Accounts with its own
    exact return origin (`https://wempos-forum.com` or
    `https://beta.wempos-forum.com`). Wempo Chat beta
-   (`https://wempos-chat-beta.itswempo.workers.dev`) does the same for
+   (`https://chat.wempos-forum.com`) does the same for
    employee sign-in.
 2. You sign in (or make an account). The page then calls
    `POST /api/sso/ticket` with that `return` value. Accounts only accepts a

@@ -64,7 +64,7 @@ Two-factor setup and backup codes are not part of Accounts today.
 1. The production Forum or beta Forum links to Accounts with its exact
    return origin (`https://wempos-forum.com` or
    `https://beta.wempos-forum.com`). Wempo Chat beta
-   (`https://wempos-chat-beta.itswempo.workers.dev`) does the same for
+   (`https://chat.wempos-forum.com`) does the same for
    employee sign-in.
 2. After sign-in, the page posts that `return` to `/api/sso/ticket`. The
    value must exactly equal an entry in `SSO_RETURN_ALLOWLIST`
