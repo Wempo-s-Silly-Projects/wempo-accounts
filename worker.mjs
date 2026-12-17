@@ -28,6 +28,7 @@
 // for the member sites' shared `sessions` table.
 import { handleAccountRoutes } from "./api/accounts.mjs";
 import { HttpError, json, rateLimit, securityHeaders } from "./api/core/http.mjs";
+import { withTurso } from "./api/turso-db.mjs";
 
 export { rateLimit, readJson } from "./api/core/http.mjs";
 export { createSession } from "./api/core/auth.mjs";
@@ -90,7 +91,9 @@ async function routeApi(request, env, ctx) {
 }
 
 export default {
-  async fetch(request, env, ctx) {
+  async fetch(request, sharedEnv, ctx) {
+    // Turso when TURSO_DATABASE_URL is set (the forum's D1 -> Turso move), else D1.
+    const env = withTurso(sharedEnv);
     const url = new URL(request.url);
     const redirect = canonicalRedirect(url);
     if (redirect) return redirect;
