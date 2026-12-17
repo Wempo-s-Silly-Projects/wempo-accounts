@@ -30,6 +30,7 @@ const ssoReturn = new URLSearchParams(window.location.search).get("return") || n
 const SSO_SITE_NAMES = {
   "https://wempos-forum.com": "Wempo Forum",
   "https://chat.wempos-forum.com": "Wempo Chat",
+  "https://blog.wempos-forum.com": "Wempo's Blog",
 };
 
 // --- theme (dark-first) --------------------------------------------------------
