@@ -47,3 +47,13 @@ test("withTurso swaps FORUM_DB only when TURSO_DATABASE_URL is set, one client p
   assert.equal(withTurso(env).FORUM_DB, first.FORUM_DB);
   assert.equal(env.FORUM_DB, d1, "the shared env is not changed");
 });
+
+test("rows are plain own properties: a __proto__ column can't swap the prototype, missing columns are null", async () => {
+  const db = new TursoD1(createClient({ url: "file::memory:", intMode: "number" }));
+  const row = await db.prepare('SELECT 1 AS "__proto__", 2 AS b').first();
+  assert.equal(Object.getPrototypeOf(row), Object.prototype);
+  assert.equal(Object.hasOwn(row, "__proto__"), true);
+  assert.equal(row.b, 2);
+  assert.equal(await db.prepare("SELECT 2 AS b").first("constructor"), null);
+  assert.equal(await db.prepare("SELECT 2 AS b").first("b"), 2);
+});

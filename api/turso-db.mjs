@@ -31,14 +31,12 @@ function toValue(value) {
   return value;
 }
 
+// Object.fromEntries makes own properties, so a column named __proto__ is
+// just a column and never replaces the row's prototype.
 function rowsToObjects(result) {
   return result.rows.map((row) => {
-    const object = {};
-    result.columns.forEach((column, index) => {
-      const value = row[index];
-      object[column] = value instanceof ArrayBuffer ? new Uint8Array(value) : value;
-    });
-    return object;
+    const values = Array.from(row, (value) => (value instanceof ArrayBuffer ? new Uint8Array(value) : value));
+    return Object.fromEntries(result.columns.map((column, index) => [column, values.at(index)]));
   });
 }
 
@@ -69,7 +67,9 @@ class TursoStatement {
     const { results } = await this.#execute();
     const row = results[0];
     if (!row) return null;
-    return column === undefined ? row : (row[column] ?? null);
+    if (column === undefined) return row;
+    // only the row's own columns: first("constructor") is null, like D1, not Object.
+    return Object.hasOwn(row, column) ? (Object.entries(row).find(([name]) => name === column)?.[1] ?? null) : null;
   }
 
   all() {
