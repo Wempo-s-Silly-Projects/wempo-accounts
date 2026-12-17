@@ -29,6 +29,7 @@ export const SIGNOUT_REFERRER_ORIGINS = Object.freeze([
   "https://wempos-forum.com",
   "https://beta.wempos-forum.com",
   "https://chat.wempos-forum.com",
+  "https://blog.wempos-forum.com",
 ]);
 
 // isTrustedSignout(search, referrer) -> true only when the query asks for a
