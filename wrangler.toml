@@ -12,6 +12,26 @@ routes = [
   { pattern = "accounts.wempos-forum.com", custom_domain = true },
 ]
 
+# Workers Logs + Issues (free plan; 500 MB/day shared across the account).
+# Traces stay off to save the cap. Issues groups errors from these logs.
+# Our own log lines carry error names only, never bodies or credentials.
+# https://developers.cloudflare.com/workers/observability/issues/
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+persist = true
+
+[observability.traces]
+enabled = false
+
+[observability.issue_detection]
+enabled = true
+
 [vars]
 VERSION = "1.0.0"
 
