@@ -79,7 +79,8 @@ Two-factor setup and backup codes are not part of Accounts today.
    own session.
 
 Signing out of the forum sends the browser to `/?signout=1`, which ends the
-Accounts session and shows the sign-in form without redirecting back.
+Accounts session (only when `document.referrer` is an exact member origin,
+see `public/js/signout.js`; otherwise the page ignores it) and shows the sign-in form without redirecting back.
 
 ## Sessions and sign-out everywhere
 
