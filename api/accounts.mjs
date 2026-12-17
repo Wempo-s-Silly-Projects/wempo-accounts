@@ -39,7 +39,7 @@ import { nowSeconds } from "./core/crypto.mjs";
 import { HttpError, json, rateLimit, readJson, securityHeaders } from "./core/http.mjs";
 import { verifyTotpCode } from "./core/totp.mjs";
 import { userByUsernameKey, publicUser } from "./core/auth.mjs";
-import { relayVerify } from "./relay.mjs";
+import { relayTotpVerify, relayVerify } from "./relay.mjs";
 import { handleRegisterRoute } from "./register.mjs";
 import { handleSsoRoutes } from "./sso.mjs";
 import { handleManageRoutes } from "./manage.mjs";
@@ -49,6 +49,20 @@ import { isValidUsername } from "./usernames.mjs";
 // an honest paste; an empty/absent string means "no code given".
 function codeAnswer(value) {
   return typeof value === "string" && value.length <= 128 ? value.trim() : "";
+}
+
+// The forum seals 2FA seeds ("tsb1." + AES box under its pepper), and the
+// pepper never rides this worker, so a sealed seed is checked BY the forum
+// (relay totp-verify). A plain legacy seed still verifies here. An
+// unreachable or refusing relay is a wrong code, never a pass.
+const SEALED_TOTP_PREFIX = "tsb1.";
+
+async function codeIsRight(env, user, code) {
+  if (String(user.totp_secret).startsWith(SEALED_TOTP_PREFIX)) {
+    const answer = await relayTotpVerify(env, user.id, code);
+    return Boolean(answer) && answer.valid === true;
+  }
+  return verifyTotpCode(user.totp_secret, code, nowSeconds());
 }
 
 async function handleLoginRoute(request, env) {
@@ -89,7 +103,7 @@ async function handleLoginRoute(request, env) {
     }
     await rateLimit(request, env, "totp", "");
     await rateLimit(request, env, "totp", "user:" + Number(user.id));
-    if (!(await verifyTotpCode(user.totp_secret, code, nowSeconds()))) {
+    if (!(await codeIsRight(env, user, code))) {
       throw new HttpError(401, "That code is not correct.");
     }
   }

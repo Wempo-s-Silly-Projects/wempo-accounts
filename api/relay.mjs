@@ -25,6 +25,9 @@
 //   relayVerify     → "are these credentials correct under the forum pepper?"
 //   relaySet        → "store this new password under the forum pepper" (the
 //                     change-password lane — register pins the contract)
+//   relayTotpVerify → "is this 2FA code right?" for a SEALED seed (the forum
+//                     stores seeds in an AES box keyed from its pepper, so
+//                     only it can open one)
 //   relayRevokeAll  → "sign this user out of every member site" (phase 3:
 //                     ONE user_id-scoped DELETE on the SHARED `sessions`
 //                     table — the forum's wempo_session hashes into
@@ -102,4 +105,8 @@ export async function relaySet(env, username, password) {
 
 export async function relayRevokeAll(env, userId) {
   return relayCall(env, "/api/relay/session-revoke-all", { userId: Number(userId) });
+}
+
+export async function relayTotpVerify(env, userId, code) {
+  return relayCall(env, "/api/relay/totp-verify", { userId: Number(userId), code });
 }

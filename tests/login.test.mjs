@@ -42,7 +42,7 @@ function freshTotpSecret() {
 // The mock forum worker: it answers password-verify exactly like the real
 // relay route — redacted rows, `valid:false` for wrong credentials, its own
 // dummy burn for unknown usernames.
-function forumWorker(validFor, { fail = false } = {}) {
+function forumWorker(validFor, { fail = false, totp = null } = {}) {
   const calls = [];
   return {
     calls: () => calls,
@@ -52,6 +52,10 @@ function forumWorker(validFor, { fail = false } = {}) {
       if (fail) throw new Error("edge down");
       if (request.headers.get("X-Relay-Token") !== RELAY_TOKEN) {
         return new Response(JSON.stringify({ error: "Relay refused." }), { status: 403 });
+      }
+      if (new URL(request.url).pathname === "/api/relay/totp-verify") {
+        const valid = Boolean(totp) && totp[body.userId] === body.code;
+        return new Response(JSON.stringify({ valid }), { status: 200 });
       }
       const known = validFor[body.username.toLowerCase()];
       const valid = Boolean(known) && known === body.password;
@@ -281,4 +285,51 @@ test("the TOTP tier failing is a 429, and a member with 2FA off ignores a stray 
   const body = await response.json();
   assert.equal(body.user.totpEnabled, false);
   assert.ok(body.csrfToken);
+});
+
+test("a SEALED 2FA seed is checked by the forum relay, never opened here", async () => {
+  const sealed = "tsb1." + "A".repeat(60);
+  const user = usersRow({ totp_enabled: 1, totp_secret: sealed });
+  const forum = forumWorker({ wempos: REAL_PASSWORD }, { totp: { 7: "123456" } });
+
+  const wrong = await dispatch(
+    loginRequest({ username: "wempos", password: REAL_PASSWORD, totp: "000000" }),
+    envFor(user, { forum }),
+  );
+  assert.equal(wrong.status, 401);
+  assert.deepEqual(await wrong.json(), { error: "That code is not correct." });
+
+  const env = envFor(user, { forum });
+  const mint = await dispatch(
+    loginRequest({ username: "wempos", password: REAL_PASSWORD, totp: "123456" }),
+    env,
+  );
+  assert.equal(mint.status, 200);
+  assert.match(mint.headers.get("Set-Cookie"), /^wempo_account_session=/);
+  const asked = forum.calls().filter((c) => new URL(c.url).pathname === "/api/relay/totp-verify");
+  assert.equal(asked.length, 2);
+  assert.deepEqual(asked[1].body, { userId: 7, code: "123456" });
+  assert.equal(asked[1].headers.get("X-Relay-Token"), RELAY_TOKEN);
+  assert.equal(env.fakes.totp.calls.length, 2, "the strict TOTP limiter still rides");
+});
+
+test("a sealed seed fails closed when the forum cannot answer the code question", async () => {
+  const sealed = "tsb1." + "A".repeat(60);
+  const user = usersRow({ totp_enabled: 1, totp_secret: sealed });
+  const calls = [];
+  const forum = {
+    async fetch(request) {
+      const body = await request.clone().json();
+      calls.push(new URL(request.url).pathname);
+      if (new URL(request.url).pathname === "/api/relay/totp-verify") throw new Error("edge down");
+      return new Response(JSON.stringify({ valid: true, user: { id: 7, username: "wempos" } }), { status: 200 });
+    },
+  };
+  const response = await dispatch(
+    loginRequest({ username: "wempos", password: REAL_PASSWORD, totp: "123456" }),
+    envFor(user, { forum }),
+  );
+  assert.equal(response.status, 401);
+  assert.equal(response.headers.get("Set-Cookie"), null);
+  assert.ok(calls.includes("/api/relay/totp-verify"));
 });
