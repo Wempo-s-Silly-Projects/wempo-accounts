@@ -8,6 +8,7 @@
 // most). The dialog idiom (self-remove on close) is not needed here: phase 1
 // renders in-page states only.
 import { el } from "./dom.js";
+import { isTrustedSignout } from "./signout.js";
 
 const app = document.getElementById("app");
 
@@ -639,8 +640,10 @@ async function boot() {
   // accounts-site session clears too — without it, an existing Accounts
   // session would auto-ticket straight back through the return flow and the
   // member could never actually leave. Best-effort; the member then sees
-  // the sign-in form (never the return redirect).
-  if (new URLSearchParams(window.location.search).get("signout")) {
+  // the sign-in form (never the return redirect). Honoured only when a
+  // member site referred the browser here (signout.js): a bare link from any
+  // other page must not be able to sign a staffer out.
+  if (isTrustedSignout(window.location.search, document.referrer)) {
     try {
       const me = await fetch("/api/me");
       if (me.ok) {

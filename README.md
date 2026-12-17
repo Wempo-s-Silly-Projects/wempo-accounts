@@ -49,7 +49,8 @@ two-factor turned on.
 
 Signing out of the forum sends you to
 `https://accounts.wempos-forum.com/?signout=1`, which ends your Accounts
-session too and shows the sign-in form instead of bouncing you back.
+session too (only when a member site sent you there; a plain link from
+anywhere else does nothing) and shows the sign-in form instead of bouncing you back.
 
 ## How it's built
 
