@@ -46,52 +46,53 @@ const RELAY_TIMEOUT_MS = 10_000;
 // URL rides inside a service binding fetch only.
 const RELAY_INTERNAL_ORIGIN = "https://relay.internal";
 
-async function relayCall(env, path, body) {
-  if (!env.RELAY_TOKEN || typeof env.RELAY_TOKEN !== "string") return null;
+const hasToken = (env) => Boolean(env.RELAY_TOKEN) && typeof env.RELAY_TOKEN === "string";
+const hasBinding = (env) => Boolean(env.FORUM_WORKER) && typeof env.FORUM_WORKER.fetch === "function";
 
+// One request to the forum's relay; throws when the forum can't be reached.
+function relayFetch(env, path, body) {
+  const headers = { "Content-Type": "application/json", "X-Relay-Token": env.RELAY_TOKEN };
+  const signal = AbortSignal.timeout(RELAY_TIMEOUT_MS);
+  if (!hasBinding(env)) {
+    // Dev without the binding: plain internet fetch to the forum.
+    return fetch(RELAY_ORIGIN + path, { method: "POST", headers, body: JSON.stringify(body), signal });
+  }
+  // Production: direct worker-to-worker invocation, no edge routing.
   const request = new Request(RELAY_INTERNAL_ORIGIN + path, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Relay-Token": env.RELAY_TOKEN,
-      // The calling worker's convenience stamp: the forum keys its shared
-      // throttle buckets per-worker on this slug. NOT an auth boundary — the
-      // token above is the whole auth; the slug never picks up authority.
-      "X-Relay-Worker": "accounts",
-    },
+    // The calling worker's convenience stamp: the forum keys its shared
+    // throttle buckets per-worker on this slug. NOT an auth boundary — the
+    // token above is the whole auth; the slug never picks up authority.
+    headers: { ...headers, "X-Relay-Worker": "accounts" },
     body: JSON.stringify(body),
   });
+  return env.FORUM_WORKER.fetch(request, { signal });
+}
 
-  let response;
+async function relayCall(env, path, body) {
+  if (!hasToken(env)) return null;
   try {
-    const binding = env.FORUM_WORKER;
-    if (binding && typeof binding.fetch === "function") {
-      // Production: direct worker-to-worker invocation, no edge routing.
-      response = await binding.fetch(request, {
-        signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
-      });
-    } else {
-      // Dev without the binding: plain internet fetch to the forum.
-      response = await fetch(RELAY_ORIGIN + path, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Relay-Token": env.RELAY_TOKEN,
-        },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
-      });
-    }
+    const response = await relayFetch(env, path, body);
+    return response.ok ? await response.json() : null;
   } catch {
-    return null; // forum unreachable — the credential path fails closed
+    return null; // forum unreachable or not JSON — the credential path fails closed
   }
+}
 
-  if (!response.ok) return null;
-
+// Is the relay usable? Asks the forum's password route with no credentials:
+// it checks the token first, then refuses the empty body with a 400 before it
+// looks up any account. So 400 is the good answer. Every other result is a
+// fixed word, safe to show: never the token, never what the forum said.
+export async function relayStatus(env) {
+  if (!hasToken(env)) return "relay_token_missing";
+  if (!hasBinding(env)) return "relay_binding_missing";
   try {
-    return await response.json();
+    const response = await relayFetch(env, "/api/relay/password-verify", {});
+    await response.body?.cancel();
+    if (response.status === 400) return "ok";
+    return response.status === 403 ? "relay_token_refused" : "relay_forum_failing";
   } catch {
-    return null;
+    return "relay_forum_unreachable";
   }
 }
 

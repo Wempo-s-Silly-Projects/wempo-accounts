@@ -13,6 +13,7 @@ accounts and sign in; the forum trusts it through a one-time ticket handoff.
 | Single sign-on | `api/sso.mjs` | `POST /api/sso/ticket` (browser), `POST /api/sso/redeem` (forum worker only). |
 | Account management | `api/manage.mjs` | `POST /api/password/change`, `GET /api/sessions`, `POST /api/sessions/revoke`, `POST /api/sessions/revoke-all`. |
 | Credential relay client | `api/relay.mjs` | Calls the forum worker for password verify, password set, and revoke-all-sessions. |
+| Release checks | `api/version.mjs` | `GET /api/version`, `GET /api/version/schema`, `GET /api/version/relay`: read-only, see [releases.md](releases.md). |
 | Page | `public/index.html`, `public/js/accounts.js` | One page with three states: sign in, make account, manage account. |
 
 ## Data

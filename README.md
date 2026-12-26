@@ -72,7 +72,7 @@ anywhere else does nothing) and shows the sign-in form instead of bouncing you b
 
 ## Local development
 
-You need Node.js 22 or newer and [pnpm](https://pnpm.io) — this repo uses
+You need Node.js 22.18 or newer and [pnpm](https://pnpm.io) — this repo uses
 pnpm only, never npm or npx.
 
 ```bash
@@ -95,6 +95,7 @@ root. It is git-ignored — never commit it and never print its contents.
 
 Production deploys are run by the owner. Contributors don't need to deploy
 anything; a pull request with passing tests is all that's needed.
+[docs/releases.md](docs/releases.md) says how a release goes out.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) to help out, and
 [docs/architecture.md](docs/architecture.md) for a closer look at the design.

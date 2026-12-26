@@ -21,6 +21,7 @@
 //   /api/* → the Accounts routes (login, me, logout + the phase-2 handshake
 //            routes: POST /api/sso/ticket for the browser's return flow,
 //            POST /api/sso/redeem for the member sites' service bindings)
+//            and the release checks' GET /api/version* (api/version.mjs)
 //   else   → the ASSETS binding (the login page; run_worker_first, so the
 //            page still rides the security-header wrapper below)
 // The sign-out-everywhere lane shipped in phase 3: the accounts' own
@@ -28,6 +29,7 @@
 // for the member sites' shared `sessions` table.
 import { handleAccountRoutes } from "./api/accounts.mjs";
 import { HttpError, json, rateLimit, securityHeaders } from "./api/core/http.mjs";
+import { handleVersionRoutes } from "./api/version.mjs";
 
 export { rateLimit, readJson } from "./api/core/http.mjs";
 export { createSession } from "./api/core/auth.mjs";
@@ -82,7 +84,8 @@ async function routeApi(request, env, ctx) {
   // on top inside the handlers.
   await rateLimit(request, env, method === "GET" || method === "HEAD" ? "read" : "write");
 
-  const response = await handleAccountRoutes(request, env, url, path, method, ctx);
+  const response = await handleVersionRoutes(env, path, method) ??
+    await handleAccountRoutes(request, env, url, path, method, ctx);
   if (response) return response;
 
   if (path.startsWith("/api/")) throw new HttpError(404, "That API endpoint does not exist.");
