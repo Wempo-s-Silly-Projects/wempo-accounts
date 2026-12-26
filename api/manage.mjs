@@ -98,8 +98,8 @@ function verifyEstablished(answer, session) {
   );
 }
 
-// The 12–128 new-password rule, register's validateNewCredentials rule and
-// copy exactly (api/register.mjs) — the same public shape the relay will
+// The 12–128 new-password rule, the same shape and
+// copy the forum uses — the same public shape the relay will
 // re-check under the forum's own isValidPassword before storing anything.
 function passwordShape(body) {
   const currentPassword = typeof body.currentPassword === "string" ? body.currentPassword : "";

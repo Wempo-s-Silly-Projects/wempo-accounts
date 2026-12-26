@@ -1,5 +1,5 @@
 // Wempo Accounts page: states rendered CSP-safe — the login form
-// (+ the 2FA step, an extra field on the SAME form), the Make Account form,
+// (+ the 2FA step, an extra field on the SAME form)
 // and the signed-in account-management view (identity, the relayed password
 // change, the account's own sessions with per-row revoke + sign-out-
 // everywhere, sign out). Everything builds DOM
@@ -178,86 +178,6 @@ function loginView() {
     } finally {
       submit.disabled = false;
       if (submit.textContent === "Signing in…") submit.textContent = "Sign in";
-      signingIn = false;
-    }
-  });
-
-  return form;
-}
-
-// --- the Make Account form (§4b) -------------------------------------------------
-
-function registerView() {
-  const error = el("p", { class: "form-error", hidden: "hidden" });
-  const username = el("input", {
-    type: "text",
-    name: "username",
-    autocomplete: "username",
-    required: "required",
-    maxlength: "24",
-    spellcheck: "false",
-    "aria-label": "Wempo Account username",
-  });
-  const password = el("input", {
-    type: "password",
-    name: "password",
-    autocomplete: "new-password",
-    required: "required",
-    minlength: "12",
-    maxlength: "128",
-    "aria-label": "Password",
-  });
-  const submit = el("button", { type: "submit", class: "button", text: "Make Account" });
-  const note = el("p", {
-    class: "form-note",
-    text: "12–128 characters. The same Wempo Account signs you into every Wempo project.",
-  });
-  const switchToSignIn = el("button", {
-    type: "button",
-    class: "link-button",
-    text: "Already have a Wempo Account? Sign in",
-  });
-  switchToSignIn.addEventListener("click", () => renderLogin());
-
-  const heading = el("h1", { text: "Make a Wempo Account" });
-  const tagline = el("p", { class: "tagline", text: "One account for Wempo's projects." });
-  const form = el(
-    "form",
-    { class: "auth-card", novalidate: "novalidate" },
-    heading,
-    tagline,
-    el("div", { class: "form-field" }, el("label", { text: "Username" }), username),
-    el("div", { class: "form-field" }, el("label", { text: "Password" }), password, note),
-    error,
-    submit,
-    el("p", { class: "form-swap" }, switchToSignIn),
-  );
-
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (signingIn) return;
-    error.hidden = true;
-    signingIn = true;
-    submit.disabled = true;
-    submit.textContent = "Making your account…";
-    try {
-      const { status, data } = await postJson("/api/register", {
-        username: username.value,
-        password: password.value,
-      });
-      if (status === 201 && data && data.user) {
-        csrfToken = data.csrfToken;
-        finishLogin(data.user); // auto-login + the §2 ticket redirect
-        return;
-      }
-      error.textContent = (data && data.error) || "Account creation failed.";
-      error.hidden = false;
-    } catch {
-      error.textContent = "The account service could not be reached. Try again.";
-      error.hidden = false;
-    } finally {
-      submit.disabled = false;
-      if (submit.textContent === "Making your account…") submit.textContent = "Make Account";
       signingIn = false;
     }
   });
@@ -600,27 +520,17 @@ function signedInView(user) {
   return cards;
 }
 
-// --- the three-way render ---------------------------------------------------------
+// --- the two-way render ---------------------------------------------------------
 
 function renderLogin() {
-  const makeAccount = el("button", {
-    type: "button",
+  const makeAccount = el("a", {
     class: "link-button",
-    text: "New here? Make a Wempo Account",
+    href: "https://wempos-forum.com/signin",
+    text: "New here? Make your account on Wempo's Forum",
   });
-  makeAccount.addEventListener("click", () => renderRegister());
   app.replaceChildren(
     loginView(),
     el("p", { class: "form-swap" }, makeAccount),
-    el("p", { class: "theme-note" },
-      el("button", { type: "button", class: "theme-toggle", onclick: toggleTheme, text: "Switch theme" }),
-    ),
-  );
-}
-
-function renderRegister() {
-  app.replaceChildren(
-    registerView(),
     el("p", { class: "theme-note" },
       el("button", { type: "button", class: "theme-toggle", onclick: toggleTheme, text: "Switch theme" }),
     ),

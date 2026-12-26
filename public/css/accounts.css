@@ -354,7 +354,8 @@ main {
 }
 
 /* Text-styled buttons (the login/register swap + the page's quiet actions). */
-button.link-button {
+button.link-button,
+a.link-button {
   background: none;
   border: 0;
   padding: 0.2rem 0.4rem;
@@ -363,7 +364,8 @@ button.link-button {
   cursor: pointer;
 }
 
-button.link-button:hover {
+button.link-button:hover,
+a.link-button:hover {
   color: var(--link-hover);
 }
 
