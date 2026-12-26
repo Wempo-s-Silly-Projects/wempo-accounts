@@ -28,13 +28,15 @@ import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { dispatch, limiters, nowSeconds, ORIGIN, sha256Hex } from "./harness.mjs";
-import { totpAt } from "../api/core/totp.mjs";
+import { randomToken } from "../api/core/crypto.mjs";
+import { base32Encode, totpAt } from "../api/core/totp.mjs";
 import { resetFilterCacheForTests } from "../api/register.mjs";
 
-const TOKEN = "journey-relay-token";
-const PASSWORD = "first-made-up-password";
-const NEW_PASSWORD = "second-made-up-password";
-const TOTP_SECRET = "JBSWY3DPEHPK3PXP";
+// Made up fresh for every run.
+const TOKEN = randomToken();
+const PASSWORD = randomToken();
+const NEW_PASSWORD = randomToken();
+const TOTP_SECRET = base32Encode(crypto.getRandomValues(new Uint8Array(20)));
 const FORUM = "https://wempos-forum.com";
 const MIGRATIONS = new URL("../migrations/", import.meta.url);
 
@@ -83,7 +85,7 @@ function d1(db) {
 function forumRelay(db, state) {
   const hash = (key, password) => sha256Hex(key + ":" + password);
   const byName = (name) => db.prepare("SELECT * FROM users WHERE username_key = ?").get(String(name).toLowerCase());
-  const routes = {
+  const routes = new Map(Object.entries({
     "/api/relay/password-verify": async ({ username, password }) => {
       const user = byName(username);
       if (!user || user.password_hash !== await hash(user.username_key, password)) return { valid: false };
@@ -96,12 +98,14 @@ function forumRelay(db, state) {
       return { changed: true, user: { id: user.id, username: user.username } };
     },
     "/api/relay/session-revoke-all": async () => ({ revoked: 0 }),
-  };
+  }));
   return {
     async fetch(request) {
       if (state.down) throw new Error("forum down");
       if (request.headers.get("X-Relay-Token") !== TOKEN) return Response.json({ error: "relay refused." }, { status: 403 });
-      const answer = await routes[new URL(request.url).pathname](await request.json());
+      const route = routes.get(new URL(request.url).pathname);
+      if (!route) return Response.json({ error: "no such route." }, { status: 404 });
+      const answer = await route(await request.json());
       return answer ? Response.json(answer) : Response.json({ error: "no such user." }, { status: 404 });
     },
   };
