@@ -1,13 +1,16 @@
 // Wempo Accounts page: states rendered CSP-safe — the login form
-// (+ the 2FA step, an extra field on the SAME form), the Make Account form,
-// and the signed-in account-management view (identity, the relayed password
-// change, the account's own sessions with per-row revoke + sign-out-
-// everywhere, sign out). Everything builds DOM
+// (+ the 2FA step, an extra field on the SAME form) and the signed-in
+// account-management view (identity, a link to the forum's settings for the
+// password, the account's own sessions with per-row revoke + sign-out-
+// everywhere, sign out). Sign-up and password changes live on the forum. Everything builds DOM
 // through el() and user data rides textContent only — never innerHTML; no
 // inline styles (the theme toggle writes the data-theme attribute, CSSOM at
 // most). The dialog idiom (self-remove on close) is not needed here: phase 1
 // renders in-page states only.
 import { el } from "./dom.js";
+
+const FORUM_SIGNUP_URL = "https://wempos-forum.com/signin";
+const FORUM_SETTINGS_URL = "https://wempos-forum.com/?settings";
 import { isTrustedSignout } from "./signout.js";
 
 const app = document.getElementById("app");
@@ -185,86 +188,6 @@ function loginView() {
   return form;
 }
 
-// --- the Make Account form (§4b) -------------------------------------------------
-
-function registerView() {
-  const error = el("p", { class: "form-error", hidden: "hidden" });
-  const username = el("input", {
-    type: "text",
-    name: "username",
-    autocomplete: "username",
-    required: "required",
-    maxlength: "24",
-    spellcheck: "false",
-    "aria-label": "Wempo Account username",
-  });
-  const password = el("input", {
-    type: "password",
-    name: "password",
-    autocomplete: "new-password",
-    required: "required",
-    minlength: "12",
-    maxlength: "128",
-    "aria-label": "Password",
-  });
-  const submit = el("button", { type: "submit", class: "button", text: "Make Account" });
-  const note = el("p", {
-    class: "form-note",
-    text: "12–128 characters. The same Wempo Account signs you into every Wempo project.",
-  });
-  const switchToSignIn = el("button", {
-    type: "button",
-    class: "link-button",
-    text: "Already have a Wempo Account? Sign in",
-  });
-  switchToSignIn.addEventListener("click", () => renderLogin());
-
-  const heading = el("h1", { text: "Make a Wempo Account" });
-  const tagline = el("p", { class: "tagline", text: "One account for Wempo's projects." });
-  const form = el(
-    "form",
-    { class: "auth-card", novalidate: "novalidate" },
-    heading,
-    tagline,
-    el("div", { class: "form-field" }, el("label", { text: "Username" }), username),
-    el("div", { class: "form-field" }, el("label", { text: "Password" }), password, note),
-    error,
-    submit,
-    el("p", { class: "form-swap" }, switchToSignIn),
-  );
-
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (signingIn) return;
-    error.hidden = true;
-    signingIn = true;
-    submit.disabled = true;
-    submit.textContent = "Making your account…";
-    try {
-      const { status, data } = await postJson("/api/register", {
-        username: username.value,
-        password: password.value,
-      });
-      if (status === 201 && data && data.user) {
-        csrfToken = data.csrfToken;
-        finishLogin(data.user); // auto-login + the §2 ticket redirect
-        return;
-      }
-      error.textContent = (data && data.error) || "Account creation failed.";
-      error.hidden = false;
-    } catch {
-      error.textContent = "The account service could not be reached. Try again.";
-      error.hidden = false;
-    } finally {
-      submit.disabled = false;
-      if (submit.textContent === "Making your account…") submit.textContent = "Make Account";
-      signingIn = false;
-    }
-  });
-
-  return form;
-}
-
 // --- the signed-in state (the account-management page) -------------------------
 // The owner-approved "new account management" page: identity, the relayed
 // password change, the account's own active sessions (per-row revoke +
@@ -297,87 +220,16 @@ function identityCard(user) {
   );
 }
 
-// The password-change card: the POST rides the relay (accounts never sees a
-// pepper); a wrong current password is a clean 403 and a degraded relay never
-// changes anything — every failure keeps the form ready for another try.
-function passwordChangeCard(signedOut) {
-  const error = el("p", { class: "form-error", hidden: "hidden" });
-  const notice = el("p", { class: "form-status", hidden: "hidden" });
-  const current = el("input", {
-    type: "password",
-    autocomplete: "current-password",
-    required: "required",
-    "aria-label": "Current password",
-  });
-  const fresh = el("input", {
-    type: "password",
-    autocomplete: "new-password",
-    required: "required",
-    minlength: "12",
-    maxlength: "128",
-    "aria-label": "New password",
-  });
-  const note = el("p", {
-    class: "form-note",
-    text: "12–128 characters. Every Wempo site signs in with it.",
-  });
-  const submit = el("button", { type: "submit", class: "button", text: "Change password" });
-  let busy = false;
-
-  const form = el(
-    "form",
-    { class: "auth-card", novalidate: "novalidate" },
+// The password card: passwords are changed in one place, the forum's own
+// settings page, so this card is just a link there.
+function passwordChangeCard() {
+  return el(
+    "div",
+    { class: "auth-card" },
     el("h2", { text: "Change password" }),
-    el("div", { class: "form-field" }, el("label", { text: "Current password" }), current),
-    el("div", { class: "form-field" }, el("label", { text: "New password" }), fresh, note),
-    error,
-    notice,
-    submit,
+    el("p", { class: "form-note", text: "your password lives on the forum now, so change it there. it works everywhere you sign in." }),
+    el("p", {}, el("a", { class: "button", href: FORUM_SETTINGS_URL, text: "open forum settings" })),
   );
-
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (busy) return;
-    error.hidden = true;
-    notice.hidden = true;
-    if (fresh.value.length < 12 || fresh.value.length > 128) {
-      error.textContent = "Password must be 12–128 characters long.";
-      error.hidden = false;
-      return;
-    }
-    busy = true;
-    submit.disabled = true;
-    submit.textContent = "Changing…";
-    try {
-      const { status, data } = await postJson(
-        "/api/password/change",
-        { currentPassword: current.value, newPassword: fresh.value },
-        csrfHeaders(),
-      );
-      if (status === 200 && data && data.changed === true) {
-        current.value = "";
-        fresh.value = "";
-        notice.textContent = "Password changed.";
-        notice.hidden = false;
-      } else if (status === 401) {
-        signedOut(); // the session is gone — the boot flow decides the view
-        return;
-      } else {
-        error.textContent =
-          (data && data.error) || "That didn't go through. Nothing was changed — try again.";
-        error.hidden = false;
-      }
-    } catch {
-      error.textContent = "The account service could not be reached. Try again.";
-      error.hidden = false;
-    } finally {
-      submit.disabled = false;
-      submit.textContent = "Change password";
-      busy = false;
-    }
-  });
-
-  return form;
 }
 
 // The sessions card: the account's own wa_sso_sessions rows, per-row revoke,
@@ -595,7 +447,7 @@ function signedInView(user) {
     csrfToken = null;
     renderLogin();
   };
-  const cards = [identityCard(user), passwordChangeCard(signedOut), sessionsCard(signedOut)];
+  const cards = [identityCard(user), passwordChangeCard(), sessionsCard(signedOut)];
   if (ssoReturn) cards.unshift(continueBackCard());
   return cards;
 }
@@ -603,24 +455,14 @@ function signedInView(user) {
 // --- the three-way render ---------------------------------------------------------
 
 function renderLogin() {
-  const makeAccount = el("button", {
-    type: "button",
+  const makeAccount = el("a", {
     class: "link-button",
-    text: "New here? Make a Wempo Account",
+    href: FORUM_SIGNUP_URL,
+    text: "new here? make your account on the forum",
   });
-  makeAccount.addEventListener("click", () => renderRegister());
   app.replaceChildren(
     loginView(),
     el("p", { class: "form-swap" }, makeAccount),
-    el("p", { class: "theme-note" },
-      el("button", { type: "button", class: "theme-toggle", onclick: toggleTheme, text: "Switch theme" }),
-    ),
-  );
-}
-
-function renderRegister() {
-  app.replaceChildren(
-    registerView(),
     el("p", { class: "theme-note" },
       el("button", { type: "button", class: "theme-toggle", onclick: toggleTheme, text: "Switch theme" }),
     ),
@@ -672,7 +514,7 @@ async function boot() {
       // arrival turned any sibling site's persistent redeem refusal into a
       // ~10-hop cross-origin bounce carousel, each hop burning the login
       // limiter until a 429 stranded the member (the audit's loop-breaker
-      // finding). Only THIS site's own login/register success auto-tickets
+      // finding). Only THIS site's own login success auto-tickets
       // (the finishLogin leg); from the account page the member can use
       // their site's sign-in button again and complete the hand-off there.
       renderSignedIn(data.user);

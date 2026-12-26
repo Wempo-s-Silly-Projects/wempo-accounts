@@ -31,17 +31,19 @@
 //     password through the relay and then verifies the freshly read code.
 //     A failed code is ONE shared 401 no matter its content.
 //   • Sessions live in wa_sso_sessions (migration 0001) with the
-//     wempo_account_session cookie; forum tables are read-only here, and
-//     no ban gate runs at this login — the forum answers bans at its own
-//     sign-in, and phase 2's handshake inherits that decision.
-import { assertSameOrigin, createSession, requireCsrf, readSession, expiredCookie } from "./core/auth.mjs";
+//     wempo_account_session cookie, bound to users.auth_epoch (migration
+//     0003); forum tables are read-only here. An active forum ban refuses
+//     the login after the password is proven.
+// Sign-up and password changes happen on the forum only: POST /api/register
+// answers 410 with the forum's sign-up link.
+import { assertSameOrigin, createSession, hasActiveBan, requireCsrf, readSession, expiredCookie } from "./core/auth.mjs";
 import { nowSeconds } from "./core/crypto.mjs";
 import { HttpError, json, rateLimit, readJson, securityHeaders } from "./core/http.mjs";
 import { verifyTotpCode } from "./core/totp.mjs";
 import { userByUsernameKey, publicUser } from "./core/auth.mjs";
 import { relayTotpVerify, relayVerify } from "./relay.mjs";
-import { handleRegisterRoute } from "./register.mjs";
-import { handleSsoRoutes } from "./sso.mjs";
+import { BANNED_MESSAGE, handleSsoRoutes } from "./sso.mjs";
+import { FORUM_SIGNUP_URL } from "../constants.mjs";
 import { handleManageRoutes } from "./manage.mjs";
 import { isValidUsername } from "./usernames.mjs";
 
@@ -91,6 +93,7 @@ async function handleLoginRoute(request, env) {
   // this read is the single source).
   const user = await userByUsernameKey(env, username.toLowerCase());
   if (!user) throw new HttpError(401, "The username or password is incorrect.");
+  if (await hasActiveBan(env, user.id)) throw new HttpError(403, BANNED_MESSAGE);
 
   // Two-factor sits between the password and the session mint. Without a
   // code: ask for one (200, no cookie, the form moves to its 2FA step).
@@ -148,7 +151,11 @@ export async function handleAccountRoutes(request, env, url, path, method, ctx) 
     return handleLoginRoute(request, env);
   }
   if (path === "/api/register" && method === "POST") {
-    return handleRegisterRoute(request, env);
+    // One sign-up path: the forum's own, with all of its checks.
+    return json({
+      error: "new accounts are made on the forum now! head to " + FORUM_SIGNUP_URL + " to sign up :3",
+      signupUrl: FORUM_SIGNUP_URL,
+    }, 410);
   }
   if (path === "/api/me" && method === "GET") {
     return handleMeRoute(request, env);
