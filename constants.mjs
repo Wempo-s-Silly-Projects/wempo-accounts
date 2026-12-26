@@ -21,17 +21,11 @@
 // handshake constants.
 export const RATE_LIMIT_BINDINGS = Object.freeze({
   login: "WA_LOGIN_RATE_LIMITER",
-  register: "WA_REGISTER_RATE_LIMITER",
   totp: "WA_TOTP_RATE_LIMITER",
-  // The account-management password-change lane (api/manage.mjs): a
-  // credential-weight class on its own strict tier, like login — the
-  // IP pass then the account pass answer BEFORE any relay call.
-  password: "WA_PASSWORD_RATE_LIMITER",
   read: "WA_READ_RATE_LIMITER",
-  // The SSO redeem lane (api/sso.mjs): on the service-binding leg no browser
-  // IP exists, so the caller keys the bucket on the validated relay/worker
-  // identity (the sso.mjs call site) — one throttle tier for every hit of
-  // the D1 write+read the redeem is.
+  // The TicketRedeem entrypoint (api/ticket-redeem.mjs): a service-binding
+  // call carries no browser IP, so the bucket keys on the calling worker's
+  // ctx.props.caller (checked against its key first).
   redeem: "WA_REDEEM_RATE_LIMITER",
   write: "WA_WRITE_RATE_LIMITER",
 });
@@ -59,16 +53,43 @@ export const SSO_RETURN_ALLOWLIST = Object.freeze([
 ]);
 export const SSO_TICKET_TTL_SECONDS = 60;
 
-// The redeem caller's declared identity: the X-Relay-Worker slug maps to the
-// member origin that slug's worker may redeem tickets FOR (api/sso.mjs makes
-// the ticket's own return_site the enforced predicate — a ticket redeems
-// only for the site it was minted for). NOT an auth boundary: the relay token validated
-// constant-time is the whole auth, and a slug is trusted only AFTER that.
-// The keys/values must exactly cover SSO_RETURN_ALLOWLIST — a slug that maps
-// to no allowlisted origin redeems nothing (unknown/absent → the shared 410).
-export const SSO_TICKET_SITE_BY_WORKER = Object.freeze({
-  "wempos-forum": "https://wempos-forum.com",
-  "wempos-forum-beta": "https://beta.wempos-forum.com",
-  "wempos-chat-beta": "https://chat.wempos-forum.com",
-  "wempos-blog": "https://blog.wempos-forum.com",
+// The TicketRedeem callers (ctx.props.caller, set in each caller's own
+// wrangler config). Each caller's ticket site is FIXED here: a ticket
+// redeems only for the site it was minted for, and the site comes from the
+// caller's props, never from a request header. The values must exactly
+// cover SSO_RETURN_ALLOWLIST.
+export const SSO_TICKET_SITE_BY_CALLER = Object.freeze({
+  forum: "https://wempos-forum.com",
+  "forum-beta": "https://beta.wempos-forum.com",
+  chat: "https://chat.wempos-forum.com",
+  blog: "https://blog.wempos-forum.com",
 });
+
+// Which stored users.role values a site's ticket may carry (null = any
+// role). Chat and the blog are staff-only; the forum takes every member.
+// Checked at ticket mint AND at redeem, against the live users row.
+export const SSO_SITE_ROLES = Object.freeze({
+  "https://wempos-forum.com": null,
+  "https://beta.wempos-forum.com": null,
+  "https://chat.wempos-forum.com": Object.freeze(["moderator", "admin"]),
+  "https://blog.wempos-forum.com": Object.freeze(["moderator", "admin"]),
+});
+
+// The TicketRedeem policy (api/core/service-keys.mjs): the key header, the
+// known paths, and per caller the env var holding its accepted keys
+// (space-separated, so a key rotation never fails a sign-in) and its scope.
+export const TICKET_REDEEM_POLICY = Object.freeze({
+  header: "X-Redeem-Key",
+  paths: Object.freeze(["/redeem", "/status"]),
+  callers: Object.freeze({
+    forum: Object.freeze({ keysEnv: "REDEEM_KEYS_FORUM", scopes: Object.freeze(["/redeem", "/status"]) }),
+    "forum-beta": Object.freeze({ keysEnv: "REDEEM_KEYS_FORUM_BETA", scopes: Object.freeze(["/redeem", "/status"]) }),
+    chat: Object.freeze({ keysEnv: "REDEEM_KEYS_CHAT", scopes: Object.freeze(["/redeem", "/status"]) }),
+    blog: Object.freeze({ keysEnv: "REDEEM_KEYS_BLOG", scopes: Object.freeze(["/redeem", "/status"]) }),
+  }),
+});
+
+// Sign-up and password changes live on the forum now (one place sets a
+// password, one sign-up path with all the forum's own checks).
+export const FORUM_SIGNUP_URL = "https://wempos-forum.com/signin";
+export const FORUM_SETTINGS_URL = "https://wempos-forum.com/?settings";

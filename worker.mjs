@@ -18,26 +18,27 @@
 
 // Wempo Accounts — worker entrypoint. All handler logic lives under api/;
 // worker.mjs owns only the dispatch loop:
-//   /api/* → the Accounts routes (login, me, logout + the phase-2 handshake
-//            routes: POST /api/sso/ticket for the browser's return flow,
-//            POST /api/sso/redeem for the member sites' service bindings)
+//   /api/* → the Accounts routes (login, me, logout, the browser's
+//            POST /api/sso/ticket, account management)
 //   else   → the ASSETS binding (the login page; run_worker_first, so the
 //            page still rides the security-header wrapper below)
-// The sign-out-everywhere lane shipped in phase 3: the accounts' own
-// revocation routes (api/manage.mjs) plus the forum's token-gated relay leg
-// for the member sites' shared `sessions` table.
+// Named entrypoints (service bindings only, never routed from the internet):
+//   TicketRedeem → api/ticket-redeem.mjs (ticket redeem + user status for
+//                  the forum, forum beta, chat and the blog)
+// The public /api/sso/redeem path answers 404.
 import { handleAccountRoutes } from "./api/accounts.mjs";
 import { HttpError, json, rateLimit, securityHeaders } from "./api/core/http.mjs";
 
 export { rateLimit, readJson } from "./api/core/http.mjs";
 export { createSession } from "./api/core/auth.mjs";
-export { relayVerify, relaySet, relayRevokeAll } from "./api/relay.mjs";
+export { relayVerify, relayTotpVerify, relayEndSessions } from "./api/relay.mjs";
+export { TicketRedeem } from "./api/ticket-redeem.mjs";
 export { verifyTotpCode, totpAt } from "./api/core/totp.mjs";
 export { isValidUsername } from "./api/usernames.mjs";
 
 const ROBOTS_TXT = "User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: https://accounts.wempos-forum.com/sitemap.xml\n";
 
-// Accounts has one public page today: the sign-in/create-account shell at /.
+// Accounts has one public page today: the sign-in shell at /.
 // Keep this inventory in sync if additional public pages are added or removed.
 const SITEMAP_XML = '<?xml version="1.0" encoding="UTF-8"?>\n' +
   '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
@@ -105,6 +106,8 @@ export default {
         },
       }));
     }
+    // Ticket redeem is a service-binding call only (TicketRedeem).
+    if (url.pathname === "/api/sso/redeem") return json({ error: "That API endpoint does not exist." }, 404);
     if (url.pathname.startsWith("/api/")) {
       try {
         return await routeApi(request, env, ctx);
