@@ -24,11 +24,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { dbFor, dispatch, limiters, loginRequest, usersRow } from "./harness.mjs";
+import { dbFor, dispatch, limiters, loginRequest, RELAY_KEY, usersRow } from "./harness.mjs";
 import { base32Encode, totpAt } from "../api/core/totp.mjs";
 import { nowSeconds } from "../api/core/crypto.mjs";
 
-const RELAY_TOKEN = "relay-test-token";
 const REAL_PASSWORD = "the-password-we-know";
 
 // A 160-bit secret, base32 — the shape the forum stores and BOTH workers'
@@ -50,10 +49,10 @@ function forumWorker(validFor, { fail = false, totp = null } = {}) {
       const body = await request.clone().json();
       calls.push({ url: request.url, headers: request.headers, body });
       if (fail) throw new Error("edge down");
-      if (request.headers.get("X-Relay-Token") !== RELAY_TOKEN) {
+      if (request.headers.get("X-Relay-Key") !== RELAY_KEY) {
         return new Response(JSON.stringify({ error: "Relay refused." }), { status: 403 });
       }
-      if (new URL(request.url).pathname === "/api/relay/totp-verify") {
+      if (new URL(request.url).pathname === "/totp-verify") {
         const valid = Boolean(totp) && totp[body.userId] === body.code;
         return new Response(JSON.stringify({ valid }), { status: 200 });
       }
@@ -67,11 +66,11 @@ function forumWorker(validFor, { fail = false, totp = null } = {}) {
   };
 }
 
-function envFor(user, { forum, limiterFails } = {}) {
+function envFor(user, { forum, limiterFails, banned = false } = {}) {
   const env = { ...limiters(limiterFails) };
-  env.FORUM_DB = dbFor(user);
-  env.RELAY_TOKEN = RELAY_TOKEN;
-  env.FORUM_WORKER = forum;
+  env.FORUM_DB = dbFor(user, null, { banned });
+  env.RELAY_KEY = RELAY_KEY;
+  env.FORUM_RELAY = forum;
   return env;
 }
 
@@ -101,15 +100,17 @@ test("a verified password mints a wa_sso_sessions row: 200 + cookie + csrf", asy
   // Exactly one credential question, asked of the FORUM, with the token.
   assert.equal(forum.calls().length, 1);
   const relayed = forum.calls()[0];
-  assert.equal(new URL(relayed.url).pathname, "/api/relay/password-verify");
-  assert.equal(relayed.headers.get("X-Relay-Token"), RELAY_TOKEN);
+  assert.equal(new URL(relayed.url).pathname, "/password-verify");
+  assert.equal(relayed.headers.get("X-Relay-Key"), RELAY_KEY);
   assert.deepEqual(relayed.body, { username: "wempos", password: REAL_PASSWORD });
 
   // Session writes: one INSERT (the verified user's token hash + CSRF) and
   // the expiry sweep — both wa_-prefixed, no forum-table write anywhere.
   const inserts = env.FORUM_DB.executed.filter((e) => e.sql.includes("INSERT INTO wa_sso_sessions"));
   assert.equal(inserts.length, 1);
-  assert.equal(inserts[0].bound[1], 7, "the minted row is the verified user's");
+  assert.equal(inserts[0].bound[5], 7, "the minted row is the verified user's");
+  assert.match(inserts[0].sql, /auth_epoch\) SELECT .* auth_epoch FROM users WHERE id = \?$/,
+    "the row copies the user's current auth_epoch in the same statement");
   const sweep = env.FORUM_DB.executed.filter((e) => e.sql.includes("DELETE FROM wa_sso_sessions WHERE expires_at"));
   assert.ok(sweep.length, "the expiry sweep runs after the mint");
   for (const write of env.FORUM_DB.executed.filter((e) => e.sql.startsWith("INSERT") || e.sql.startsWith("DELETE"))) {
@@ -139,12 +140,12 @@ test("an unknown username is the same shared 401 (the forum burns its dummy salt
   assert.deepEqual(await response.json(), { error: "The username or password is incorrect." });
 });
 
-test("a degraded relay fails closed — and the forum binding is never asked without the token", async () => {
+test("a degraded relay fails closed — and the forum binding is never asked without the key", async () => {
   for (const token of [undefined, "", 42]) {
     const forum = forumWorker({ wempos: REAL_PASSWORD });
     const env = envFor(usersRow(), { forum });
-    if (token === undefined) delete env.RELAY_TOKEN;
-    else env.RELAY_TOKEN = token;
+    if (token === undefined) delete env.RELAY_KEY;
+    else env.RELAY_KEY = token;
     const response = await dispatch(loginRequest({ username: "wempos", password: REAL_PASSWORD }), env);
     assert.equal(response.status, 401, "a token-less relay is a credential 401, never success");
     assert.equal(response.headers.get("Set-Cookie"), null);
@@ -306,10 +307,10 @@ test("a SEALED 2FA seed is checked by the forum relay, never opened here", async
   );
   assert.equal(mint.status, 200);
   assert.match(mint.headers.get("Set-Cookie"), /^wempo_account_session=/);
-  const asked = forum.calls().filter((c) => new URL(c.url).pathname === "/api/relay/totp-verify");
+  const asked = forum.calls().filter((c) => new URL(c.url).pathname === "/totp-verify");
   assert.equal(asked.length, 2);
   assert.deepEqual(asked[1].body, { userId: 7, code: "123456" });
-  assert.equal(asked[1].headers.get("X-Relay-Token"), RELAY_TOKEN);
+  assert.equal(asked[1].headers.get("X-Relay-Key"), RELAY_KEY);
   assert.equal(env.fakes.totp.calls.length, 2, "the strict TOTP limiter still rides");
 });
 
@@ -321,7 +322,7 @@ test("a sealed seed fails closed when the forum cannot answer the code question"
     async fetch(request) {
       const body = await request.clone().json();
       calls.push(new URL(request.url).pathname);
-      if (new URL(request.url).pathname === "/api/relay/totp-verify") throw new Error("edge down");
+      if (new URL(request.url).pathname === "/totp-verify") throw new Error("edge down");
       return new Response(JSON.stringify({ valid: true, user: { id: 7, username: "wempos" } }), { status: 200 });
     },
   };
@@ -331,5 +332,25 @@ test("a sealed seed fails closed when the forum cannot answer the code question"
   );
   assert.equal(response.status, 401);
   assert.equal(response.headers.get("Set-Cookie"), null);
-  assert.ok(calls.includes("/api/relay/totp-verify"));
+  assert.ok(calls.includes("/totp-verify"));
+});
+
+test("a banned account cannot sign in at Accounts, even with the right password", async () => {
+  const forum = forumWorker({ wempos: REAL_PASSWORD });
+  const env = envFor(usersRow(), { forum, banned: true });
+  const response = await dispatch(loginRequest({ username: "wempos", password: REAL_PASSWORD }), env);
+  assert.equal(response.status, 403);
+  assert.match((await response.json()).error, /banned/);
+  assert.equal(response.headers.get("Set-Cookie"), null);
+  assert.equal(env.FORUM_DB.executed.filter((e) => e.sql.includes("INSERT INTO wa_sso_sessions")).length, 0);
+  const ban = env.FORUM_DB.executed.find((e) => e.sql.includes("FROM bans"));
+  assert.match(ban.sql, /revoked_at IS NULL AND \(expires_at IS NULL OR expires_at > \?\)/);
+});
+
+test("the login projection reads the 2FA seed so the second step can run", async () => {
+  const forum = forumWorker({ wempos: REAL_PASSWORD });
+  const env = envFor(usersRow(), { forum });
+  await dispatch(loginRequest({ username: "wempos", password: REAL_PASSWORD }), env);
+  const read = env.FORUM_DB.executed.find((e) => e.sql.includes("FROM users WHERE username_key = ?"));
+  assert.match(read.sql, /totp_enabled, totp_secret/);
 });

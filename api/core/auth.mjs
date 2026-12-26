@@ -25,7 +25,7 @@
 // narrower user projection (id/username/role/2FA-state — identity only, no
 // profile columns). Forum users rows are read here by contract; the
 // credential work itself never happens on this worker.
-import { SESSION_COOKIE, SESSION_TTL_SECONDS } from "../../constants.mjs";
+import { SESSION_COOKIE, SESSION_TTL_SECONDS, SSO_SITE_ROLES } from "../../constants.mjs";
 import { equalConstantTime, hex, nowSeconds, randomToken, sha256Hex } from "./crypto.mjs";
 import { HttpError } from "./http.mjs";
 import { publicRole } from "./roles.mjs";
@@ -51,11 +51,12 @@ export function cookieValue(request, name) {
 }
 
 // The login-shaped users projection, read-only over the SHARED users table —
-// identity columns only (the password hash columns are NEVER listed here; not
-// even this worker's code touches them, by design).
+// identity + 2FA columns only (the password hash columns are NEVER listed
+// here; not even this worker's code touches them, by design). totp_secret is
+// read so the login's 2FA step runs; it never leaves the worker.
 export async function userByUsernameKey(env, key) {
   return env.FORUM_DB.prepare(
-    "SELECT id, username, username_key, role, totp_enabled " +
+    "SELECT id, username, username_key, role, totp_enabled, totp_secret " +
       "FROM users WHERE username_key = ? LIMIT 1",
   ).bind(key).first();
 }
@@ -69,17 +70,46 @@ export function publicUser(row) {
   };
 }
 
+// The active-ban predicate, the same shape the forum uses (bans table,
+// not revoked, not expired). Read-only over the shared bans table.
+export const ACTIVE_BAN_SQL =
+  "SELECT 1 FROM bans WHERE user_id = ? AND revoked_at IS NULL " +
+  "AND (expires_at IS NULL OR expires_at > ?) LIMIT 1";
+
+export async function hasActiveBan(env, userId) {
+  const row = await env.FORUM_DB.prepare(ACTIVE_BAN_SQL).bind(Number(userId), nowSeconds()).first();
+  return Boolean(row);
+}
+
+// May a ticket for this site carry this STORED role value? (constants.mjs
+// SSO_SITE_ROLES; an unknown site allows nothing.)
+export function siteAllowsRole(site, storedRole) {
+  if (!Object.prototype.hasOwnProperty.call(SSO_SITE_ROLES, site)) return false;
+  const allowed = SSO_SITE_ROLES[site];
+  return allowed === null || allowed.indexOf(storedRole) >= 0;
+}
+
 export async function readSession(request, env) {
   const token = cookieValue(request, SESSION_COOKIE);
   if (!token || !/^[A-Za-z0-9_-]{40,50}$/.test(token)) return null;
   const tokenHash = await sha256Hex(token);
   const row = await env.FORUM_DB.prepare(
     "SELECT s.session_id, s.token_hash, s.user_id, s.csrf_token, s.created_at, s.expires_at, " +
-      "u.username, u.role, u.totp_enabled " +
+      "s.auth_epoch AS session_epoch, u.auth_epoch AS user_epoch, u.username, u.role, u.totp_enabled " +
       "FROM wa_sso_sessions s LEFT JOIN users u ON u.id = s.user_id " +
       "WHERE s.token_hash = ? AND s.expires_at > ? LIMIT 1",
   ).bind(tokenHash, nowSeconds()).first();
   if (!row) return null;
+
+  // A session is bound to the users.auth_epoch it was minted under. The
+  // forum bumps that epoch on every password set, sign-out-everywhere,
+  // role change and ban, so a mismatch (or a missing users row) means the
+  // credential behind this session changed: the row is deleted, never used.
+  if (row.user_epoch === null || row.user_epoch === undefined ||
+    Number(row.session_epoch) !== Number(row.user_epoch)) {
+    await env.FORUM_DB.prepare("DELETE FROM wa_sso_sessions WHERE token_hash = ?").bind(tokenHash).run();
+    return null;
+  }
 
   // The non-secret per-row id (migration 0002): the sessions-management
   // answer's identity — never the token, never its hash.
@@ -108,9 +138,16 @@ export async function createSession(request, env, userId) {
   const sessionId = hex(crypto.getRandomValues(new Uint8Array(16)));
   const now = nowSeconds();
   const expiresAt = now + SESSION_TTL_SECONDS;
-  await env.FORUM_DB.prepare(
-    "INSERT INTO wa_sso_sessions (token_hash, user_id, csrf_token, session_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
-  ).bind(tokenHash, Number(userId), csrfToken, sessionId, now, expiresAt).run();
+  // The row copies the user's CURRENT users.auth_epoch in the same
+  // statement (migration 0003), so a credential change that lands at any
+  // later point kills it (readSession). No users row → nothing inserted.
+  const inserted = await env.FORUM_DB.prepare(
+    "INSERT INTO wa_sso_sessions (token_hash, user_id, csrf_token, session_id, created_at, expires_at, auth_epoch) " +
+      "SELECT ?, id, ?, ?, ?, ?, auth_epoch FROM users WHERE id = ?",
+  ).bind(tokenHash, csrfToken, sessionId, now, expiresAt, Number(userId)).run();
+  if (Number(inserted && inserted.meta && inserted.meta.changes) !== 1) {
+    throw new HttpError(401, "Please sign in to do that.");
+  }
   // Housekeeping as a write to Accounts' OWN table only: expired rows leave.
   await env.FORUM_DB.prepare("DELETE FROM wa_sso_sessions WHERE expires_at <= ?").bind(now).run();
   return { tokenHash, csrfToken, setCookie: setCookie(request, token) };

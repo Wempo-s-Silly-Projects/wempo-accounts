@@ -1,0 +1,18 @@
+-- Copyright 2026 ItsWempo
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+--
+-- Wempo Accounts migration 0003: every Accounts session remembers the
+-- users.auth_epoch it was minted under (api/core/auth.mjs createSession), and
+-- readSession drops a session whose epoch no longer matches. The forum bumps
+-- users.auth_epoch on every password set, sign-out-everywhere, role change
+-- and ban, so each of those ends Accounts sessions too.
+--
+-- ORDER: the forum migration that adds users.auth_epoch must be applied to
+-- the shared D1 before this worker deploys (readSession and createSession
+-- read that column). Existing rows get 0, matching the forum column's
+-- default, so no session dies at deploy time.
+--
+-- Same contract as 0001/0002: one statement, on a wa_-prefixed table only.
+-- Applies exactly once through the migrations ledger; a bare ALTER TABLE is
+-- intentionally not re-apply-safe.
+ALTER TABLE wa_sso_sessions ADD COLUMN auth_epoch INTEGER NOT NULL DEFAULT 0;

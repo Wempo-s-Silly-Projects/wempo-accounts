@@ -38,6 +38,8 @@ async function sessionFixtures(username, overrides = {}) {
     username,
     role: "admin",
     totp_enabled: 0,
+    session_epoch: 0,
+    user_epoch: 0,
     ...overrides,
   };
   return { token, csrfToken, row, headers: { Cookie: "wempo_account_session=" + token } };
@@ -221,42 +223,54 @@ test("the dispatch loop's edges: unknown API paths 404, asset paths ride ASSETS"
   }
 });
 
-test("the SQL discipline pin: every write in the worker's api/ targets a wa_-prefixed table (the register users-row lane is the ONE documented exception), and no module reads a password column", async () => {
-  // The exception (§4b, owner-approved): register.mjs creates the shared
-  // users row with the shared INSERT shape and cleans up its own
-  // placeholder row when the relay degrades — the register precedent the
-  // design doc pins by name. Every OTHER write stays wa_-only.
-  const REGISTER_USERS_LANE = /register\.mjs/;
+test("the SQL discipline pin: every write in the worker's api/ targets a wa_-prefixed table, and no module reads a password column", async () => {
   const { readdirSync, readFileSync } = await import("node:fs");
   for (const dir of ["api", "api/core"]) {
-  const files = readdirSync(new URL("../" + dir, import.meta.url));
-  for (const file of files) {
-    if (!file.endsWith(".mjs")) continue;
-    const location = new URL("../" + dir + "/" + file, import.meta.url);
-    const source = readFileSync(location, "utf8");
-    const literals = source.match(/(?:"(?:SELECT|INSERT|DELETE|UPDATE|CREATE|ALTER)[^"]*")/g) || [];
-    for (const literal of literals) {
-      const plain = literal.slice(1, -1);
-      const excepted = REGISTER_USERS_LANE.test(file) &&
-        ((/^\s*INSERT\s+INTO users|^\s*INSERT\s+INTO \(?\s*$/i.test(plain) || /^\s*INSERT\s+INTO users/i.test(plain)) ||
-         /^\s*DELETE\s+FROM users WHERE id = \? AND password_hash = \?/i.test(plain));
-      if (!excepted) {
-        if (/^\s*INSERT\s+INTO|^\s*UPDATE\s+/i.test(plain)) {
-          assert.match(plain, /\bwa_/i, file + " writes must target wa_ tables: " + plain);
+    for (const file of readdirSync(new URL("../" + dir, import.meta.url))) {
+      if (!file.endsWith(".mjs")) continue;
+      const source = readFileSync(new URL("../" + dir + "/" + file, import.meta.url), "utf8");
+      const literals = source.match(/(?:"(?:SELECT|INSERT|DELETE|UPDATE|CREATE|ALTER)[^"]*")/g) || [];
+      for (const literal of literals) {
+        const plain = literal.slice(1, -1);
+        if (/^\s*(INSERT\s+INTO|UPDATE\s+|DELETE\s+FROM\s+)/i.test(plain)) {
+          assert.match(plain, /^\s*(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+wa_/i, file + " writes must target wa_ tables: " + plain);
         }
-        if (/^\s*DELETE\s+FROM\s+/i.test(plain)) {
-          assert.match(plain, /\bwa_/i, file + " deletes must target wa_ tables: " + plain);
-        }
-      } else {
-        // The exception itself is pinned: it may never READ a password
-        // column beyond the placeholder-overwrite cleanup, and never a
-        // hash-bearing SELECT.
-        assert.doesNotMatch(plain, /SELECT\s+\*.*(salt|hash)/i, file + " never bulk-reads hash columns");
-      }
-      if (!/password_salt|password_hash/i.test(plain) || !REGISTER_USERS_LANE.test(file)) {
         assert.doesNotMatch(plain, /password_salt|password_hash/, dir + "/" + file + " never reads a password column");
       }
     }
   }
-  }
+});
+
+test("a session dies once users.auth_epoch moves past the epoch it was minted under", async () => {
+  const { row, headers } = await sessionFixtures("wempos", { session_epoch: 3, user_epoch: 4 });
+  const env = envFor(row);
+  const response = await dispatch(new Request(ORIGIN + "/api/me", { headers }), env);
+  assert.equal(response.status, 401);
+  const gone = env.FORUM_DB.executed.find((e) => e.sql === "DELETE FROM wa_sso_sessions WHERE token_hash = ?");
+  assert.ok(gone, "the stale row is deleted");
+  assert.equal(gone.bound[0], row.token_hash);
+  const read = env.FORUM_DB.executed.find((e) => e.sql.includes("LEFT JOIN users u"));
+  assert.match(read.sql, /s\.auth_epoch AS session_epoch, u\.auth_epoch AS user_epoch/);
+
+  // A missing users row is just as dead.
+  const orphan = await sessionFixtures("wempos", { user_epoch: null, username: null });
+  assert.equal((await dispatch(new Request(ORIGIN + "/api/me", { headers: orphan.headers }), envFor(orphan.row))).status, 401);
+
+  // Matching epochs stay alive.
+  const fine = await sessionFixtures("wempos", { session_epoch: 4, user_epoch: 4 });
+  assert.equal((await dispatch(new Request(ORIGIN + "/api/me", { headers: fine.headers }), envFor(fine.row))).status, 200);
+});
+
+test("a stale session cannot mint a ticket or reach the account page lanes", async () => {
+  const { row, csrfToken, headers } = await sessionFixtures("wempos", { session_epoch: 0, user_epoch: 1 });
+  const env = envFor(row);
+  const ticket = await dispatch(new Request(ORIGIN + "/api/sso/ticket", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: ORIGIN, ...headers },
+    body: JSON.stringify({ return: "https://wempos-forum.com" }),
+  }), env);
+  assert.equal(ticket.status, 401);
+  const sessions = await dispatch(new Request(ORIGIN + "/api/sessions", { headers: { ...headers, "X-CSRF-Token": csrfToken } }), env);
+  assert.equal(sessions.status, 401);
+  assert.equal(env.FORUM_DB.executed.filter((e) => e.sql.includes("INSERT INTO wa_login_tickets")).length, 0);
 });
