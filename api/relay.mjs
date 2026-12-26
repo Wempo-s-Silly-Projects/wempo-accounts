@@ -79,21 +79,40 @@ async function relayCall(env, path, body) {
   }
 }
 
-// Is the relay usable? Asks the forum's password route with no credentials:
-// it checks the token first, then refuses the empty body with a 400 before it
-// looks up any account. So 400 is the good answer. Every other result is a
-// fixed word, safe to show: never the token, never what the forum said.
+// The calls that change something or guess a code. Asked with an empty body:
+// the forum checks the token first, then refuses the body with a 400 before
+// it looks at any account, so 400 is the good answer and nothing is written.
+const REFUSING_PATHS = ["/api/relay/password-set", "/api/relay/totp-verify", "/api/relay/session-revoke-all"];
+
+function refusalWord(status) {
+  if (status === 400) return "ok";
+  return status === 403 ? "relay_token_refused" : "relay_forum_failing";
+}
+
+async function refusedAsPlanned(env, path) {
+  const response = await relayFetch(env, path, {});
+  await response.body?.cancel();
+  return refusalWord(response.status);
+}
+
+// Is the relay usable? A refused empty body shows the token works on every
+// call, and then a real question with a real "no" goes the whole way sign-in
+// goes: a made-up name, new each time, that no account has. Every other
+// result is a fixed word, safe to show: never the token, never what the forum
+// said.
 export async function relayStatus(env) {
   if (!hasToken(env)) return "relay_token_missing";
   if (!hasBinding(env)) return "relay_binding_missing";
   try {
-    const response = await relayFetch(env, "/api/relay/password-verify", {});
-    await response.body?.cancel();
-    if (response.status === 400) return "ok";
-    return response.status === 403 ? "relay_token_refused" : "relay_forum_failing";
+    const words = await Promise.all(["/api/relay/password-verify", ...REFUSING_PATHS].map((path) => refusedAsPlanned(env, path)));
+    const broken = words.find((word) => word !== "ok");
+    if (broken) return broken;
   } catch {
     return "relay_forum_unreachable";
   }
+  const madeUp = crypto.randomUUID().replaceAll("-", "");
+  const answer = await relayVerify(env, "zz_" + madeUp.slice(0, 20), madeUp);
+  return answer?.valid === false ? "ok" : "relay_forum_failing";
 }
 
 export async function relayVerify(env, username, password) {

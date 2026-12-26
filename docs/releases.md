@@ -44,7 +44,7 @@ Three read-only routes exist for it (`api/version.mjs`):
 | --- | --- |
 | `GET /api/version` | the version and the commit of this build |
 | `GET /api/version/schema` | the names of the migrations applied to the shared database |
-| `GET /api/version/relay` | `{"relay":"ok"}` when the forum accepts our relay token; otherwise a 503 with `relay_token_missing`, `relay_token_refused`, `relay_binding_missing`, `relay_forum_failing` or `relay_forum_unreachable` |
+| `GET /api/version/relay` | `{"relay":"ok"}` when the forum accepts our relay token on every relay call and answers a sign-in question for a made-up name with "no"; otherwise a 503 with `relay_token_missing`, `relay_token_refused`, `relay_binding_missing`, `relay_forum_failing` or `relay_forum_unreachable` |
 
 The last one is there because sign-in answers "The username or password is
 incorrect" for a broken relay too. From outside, nobody could tell the

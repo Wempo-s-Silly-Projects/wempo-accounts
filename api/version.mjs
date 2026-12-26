@@ -24,7 +24,8 @@
 //   GET /api/version/schema → the names of the migrations applied to the
 //                             shared database. They are public: they are the
 //                             file names in migrations/ of both repositories.
-//   GET /api/version/relay  → does the forum accept our relay token? Sign-in
+//   GET /api/version/relay  → does the forum accept our relay token on every
+//                             call, and answer a made-up sign-in? Sign-in
 //                             answers the same 401 for a wrong password and a
 //                             broken relay on purpose, so this is the only
 //                             way to see from outside that nobody can sign in.
