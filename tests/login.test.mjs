@@ -346,11 +346,3 @@ test("a banned account cannot sign in at Accounts, even with the right password"
   const ban = env.FORUM_DB.executed.find((e) => e.sql.includes("FROM bans"));
   assert.match(ban.sql, /revoked_at IS NULL AND \(expires_at IS NULL OR expires_at > \?\)/);
 });
-
-test("the login projection reads the 2FA seed so the second step can run", async () => {
-  const forum = forumWorker({ wempos: REAL_PASSWORD });
-  const env = envFor(usersRow(), { forum });
-  await dispatch(loginRequest({ username: "wempos", password: REAL_PASSWORD }), env);
-  const read = env.FORUM_DB.executed.find((e) => e.sql.includes("FROM users WHERE username_key = ?"));
-  assert.match(read.sql, /totp_enabled, totp_secret/);
-});

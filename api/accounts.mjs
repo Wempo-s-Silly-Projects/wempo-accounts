@@ -40,7 +40,7 @@ import { assertSameOrigin, createSession, hasActiveBan, requireCsrf, readSession
 import { nowSeconds } from "./core/crypto.mjs";
 import { HttpError, json, rateLimit, readJson, securityHeaders } from "./core/http.mjs";
 import { verifyTotpCode } from "./core/totp.mjs";
-import { userByUsernameKey, publicUser } from "./core/auth.mjs";
+import { userByUsernameKey, publicUser, totpSecretFor } from "./core/auth.mjs";
 import { relayTotpVerify, relayVerify } from "./relay.mjs";
 import { BANNED_MESSAGE, handleSsoRoutes } from "./sso.mjs";
 import { FORUM_SIGNUP_URL } from "../constants.mjs";
@@ -100,13 +100,17 @@ async function handleLoginRoute(request, env) {
   // With one: both limiter passes ride the check (IP, then the account) —
   // a code guess still had to ride a verified password, and the strict
   // tiers keep the guessing math bounded. Any failed code is ONE shared 401.
-  if (Number(user.totp_enabled) === 1 && user.totp_secret) {
+  // The flag alone decides: a 2FA member always gets the code step. The
+  // secret is read here, on its own, so the identity projection above stays
+  // free of it; a flagged row with no secret fails closed.
+  if (Number(user.totp_enabled) === 1) {
     if (!code) {
       return json({ totpRequired: true }, 200);
     }
     await rateLimit(request, env, "totp", "");
     await rateLimit(request, env, "totp", "user:" + Number(user.id));
-    if (!(await codeIsRight(env, user, code))) {
+    const secret = await totpSecretFor(env, Number(user.id));
+    if (!secret || !(await codeIsRight(env, { id: user.id, totp_secret: secret }, code))) {
       throw new HttpError(401, "That code is not correct.");
     }
   }
