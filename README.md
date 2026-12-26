@@ -1,25 +1,28 @@
 # Wempo Accounts
 
-Wempo Accounts is the one place your Wempo account lives. You make your
-account here, sign in here, and Accounts signs you into
-[Wempo's Forum](https://wempos-forum.com) without a second login.
+Wempo Accounts is the staff sign-in home for Wempo's sites. You sign in
+here and Accounts signs you into [Wempo's Forum](https://wempos-forum.com),
+Wempo Chat and Wempo's Blog without a second login. Accounts are made, and
+passwords changed, on the forum itself.
 
 - **Live:** <https://accounts.wempos-forum.com>
 - **Source:** <https://github.com/Wempo-s-Silly-Projects/wempo-accounts>
 
 ## What you can do
 
-- **Make an account** — pick a username and password. The forum's username
-  rules and word filter apply.
+- **Make an account** — on the forum: <https://wempos-forum.com/signin>.
+  `POST /api/register` here answers `410`.
 - **Sign in** — username and password with rate limiting. If your
   account has two-factor authentication turned on, Accounts asks for your
   6-digit code as a second step.
-- **Change your password** — you confirm your current password first.
+- **Change your password** — in your forum settings
+  (<https://wempos-forum.com/?settings>). Any password change also ends
+  your Accounts sessions.
 - **See and end your sessions** — list the places you're signed in to
   Accounts, end any one of them, or sign out everywhere (this also signs
   you out of the forum).
-- **Single sign-on into Wempo's Forum** — the forum's Log in and Create
-  account buttons send you here and bring you back signed in.
+- **Single sign-on** — the forum, Wempo Chat and Wempo's Blog can send you
+  here and bring you back signed in.
 
 Two-factor setup and backup codes are not managed on Accounts today;
 Accounts only checks the code at sign-in for accounts that already have
@@ -32,18 +35,18 @@ two-factor turned on.
    `https://beta.wempos-forum.com`). Wempo Chat beta
    (`https://chat.wempos-forum.com`) does the same for
    employee sign-in.
-2. You sign in (or make an account). The page then calls
+2. You sign in. The page then calls
    `POST /api/sso/ticket` with that `return` value. Accounts only accepts a
    `return` that exactly matches an allowed site origin — no partial or
    pattern matches, so there are no open redirects.
 3. Accounts creates a one-time ticket that lasts 60 seconds, stores only its
    SHA-256 hash, and sends your browser back to
    `https://wempos-forum.com/?wt=<ticket>`.
-4. The forum's worker redeems the ticket by calling `POST /api/sso/redeem`
-   over its service binding, proving itself with the shared relay token. A
-   ticket redeems once, only for the site it was made for, and only before it
-   expires; anything else gets the same `410` answer. A good redeem returns
-   your user id, username, and role.
+4. The site's worker redeems the ticket through the `TicketRedeem` named
+   entrypoint over its service binding, with its own key. A ticket redeems
+   once, only for the site it was made for (fixed by the calling worker),
+   and only before it expires; anything else gets the same `410` answer. A
+   good redeem returns your user id, username, role and `authEpoch`.
 5. The forum starts its own session for you. Each site keeps its own cookie;
    Accounts' cookie (`wempo_account_session`) stays on the Accounts host.
 
@@ -61,14 +64,18 @@ anywhere else does nothing) and shows the sign-in form instead of bouncing you b
   Forum. It reads the forum's `users` table for identity and keeps its own
   data in two tables of its own: `wa_sso_sessions` (Accounts sessions) and
   `wa_login_tickets` (the one-time tickets). See `migrations/`.
-- **Service binding to the forum worker** — every password check or change
-  goes to the forum worker over the `FORUM_WORKER` service binding
-  (`api/relay.mjs`). The forum holds the password pepper and the hashes;
-  **Accounts never sees a password hash.** Ending all your sessions also
-  goes through this binding.
+- **Service binding to the forum worker** — every password check goes to
+  the forum's `SignInRelay` named entrypoint over the `FORUM_RELAY` service
+  binding (`api/relay.mjs`), with this worker's own `RELAY_KEY`. There is no
+  other network path. The forum holds the password pepper and the hashes;
+  **Accounts never sees a password hash** and never sets a password. Ending
+  all your sessions also goes through this binding.
+- **TicketRedeem entrypoint** — the member sites redeem sign-in tickets and
+  re-check users through the `TicketRedeem` named entrypoint
+  (`api/ticket-redeem.mjs`), never over the public internet.
 - **Rate limits** — Accounts has its own Workers rate limiters for sign-in,
-  account creation, two-factor codes, password changes, ticket redeems, and
-  general reads and writes (`wrangler.toml`).
+  two-factor codes, ticket redeems, and general reads and writes
+  (`wrangler.toml`).
 
 ## Local development
 
