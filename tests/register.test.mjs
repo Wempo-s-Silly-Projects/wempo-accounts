@@ -28,9 +28,9 @@ test("a sign-up here answers 410, says where to go, and makes nothing", async ()
   const relayed = [];
   const env = { ...limiters(), FORUM_DB: dbFor(), RELAY_TOKEN: "relay-test-token",
     FORUM_WORKER: { fetch: async (request) => { relayed.push(request.url); return Response.json({ changed: true }); } } };
-  const response = await dispatch(registerRequest({ username: "newmember", password: "a-fine-12-char-pass" }), env);
+  const response = await dispatch(registerRequest({ username: "newmember", password: "x".repeat(12) }), env);
   assert.equal(response.status, 410);
-  assert.match((await response.json()).error, /wempos-forum\.com\/signin/);
+  assert.equal((await response.json()).error, "New accounts are made on Wempo's Forum now. Go to wempos-forum.com/signin.");
   assert.equal(response.headers.get("Set-Cookie"), null, "no session");
   assert.deepEqual(env.FORUM_DB.executed, [], "no database work");
   assert.deepEqual(relayed, [], "no password set");
@@ -39,5 +39,5 @@ test("a sign-up here answers 410, says where to go, and makes nothing", async ()
 test("the page has no sign-up form and links to the forum's", () => {
   const page = readFileSync(new URL("../public/js/accounts.js", import.meta.url), "utf8");
   assert.doesNotMatch(page, /\/api\/register|Make Account|new-password.*username/);
-  assert.match(page, /https:\/\/wempos-forum\.com\/signin/);
+  assert.ok(page.includes('href: "https://wempos-forum.com/signin"'));
 });
