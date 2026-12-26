@@ -16,78 +16,41 @@
 // GNU Affero General Public License along with this program.  If not,
 // see <https://www.gnu.org/licenses/>
 
-// Credential relay client: Accounts' password pepper NEVER exists on this
-// worker — the pepper lives ONLY on the forum worker as a wrangler secret,
-// and the shared users table stores hashes only the FORUM can verify. So
-// every credential question rides the forum worker's token-gated relay
-// (wempos-forum's api/relay.mjs), through a service binding (the forum's
-// relay contract, Accounts as its consumer):
-//   relayVerify     → "are these credentials correct under the forum pepper?"
-//   relaySet        → "store this new password under the forum pepper" (the
-//                     change-password lane — register pins the contract)
-//   relayTotpVerify → "is this 2FA code right?" for a SEALED seed (the forum
-//                     stores seeds in an AES box keyed from its pepper, so
-//                     only it can open one)
-//   relayRevokeAll  → "sign this user out of every member site" (phase 3:
-//                     ONE user_id-scoped DELETE on the SHARED `sessions`
-//                     table — the forum's wempo_session hashes into
-//                     that table — answered with
-//                     a count only, no existence oracle)
-// relayVerify answers REDACTED (ids, usernames, roles — no salt/hash
-// material) and burns the forum's own dummy salt for unknown usernames, so
-// a token holder gets no existence oracle. The token is the whole auth
-// (RELAY_TOKEN secret on BOTH workers); every call degrades gracefully: an
-// unconfigured token or an unreachable forum returns null and callers fail
-// their credential path closed.
-const RELAY_ORIGIN = "https://wempos-forum.com";
+// Credential relay client. Accounts never holds the password pepper or a
+// hash: the forum does. So every credential question goes to the forum's
+// SignInRelay named entrypoint, ONLY through the FORUM_RELAY service binding
+// (wrangler.toml: entrypoint "SignInRelay", props { caller: "accounts" }).
+// There is no plain-internet path. The forum checks the caller's props AND
+// this worker's own key (X-Relay-Key = env.RELAY_KEY, one key per caller).
+//   relayVerify     → /password-verify: are these credentials correct?
+//   relayTotpVerify → /totp-verify: is this 2FA code right? (sealed seeds
+//                     are opened forum-side only)
+//   relayEndSessions → /sessions-end: end every forum session for this user
+//                     and bump users.auth_epoch (which also ends this user's
+//                     Accounts sessions, see api/core/auth.mjs)
+// Accounts never asks the forum to set a password. Every call degrades to
+// null (no binding, no key, unreachable, non-2xx, bad JSON) and callers fail
+// their credential path closed. The key is never logged or echoed.
+const RELAY_ORIGIN = "https://relay.internal";
 const RELAY_TIMEOUT_MS = 10_000;
-// Same-zone subrequests to a SIBLING workers.dev script 404 at the edge
-// without entering the forum worker (the sibling-worker lesson), so THIS absolute
-// URL rides inside a service binding fetch only.
-const RELAY_INTERNAL_ORIGIN = "https://relay.internal";
 
 async function relayCall(env, path, body) {
-  if (!env.RELAY_TOKEN || typeof env.RELAY_TOKEN !== "string") return null;
-
-  const request = new Request(RELAY_INTERNAL_ORIGIN + path, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Relay-Token": env.RELAY_TOKEN,
-      // The calling worker's convenience stamp: the forum keys its shared
-      // throttle buckets per-worker on this slug. NOT an auth boundary — the
-      // token above is the whole auth; the slug never picks up authority.
-      "X-Relay-Worker": "accounts",
-    },
-    body: JSON.stringify(body),
-  });
+  const binding = env.FORUM_RELAY;
+  if (!binding || typeof binding.fetch !== "function") return null;
+  if (!env.RELAY_KEY || typeof env.RELAY_KEY !== "string") return null;
 
   let response;
   try {
-    const binding = env.FORUM_WORKER;
-    if (binding && typeof binding.fetch === "function") {
-      // Production: direct worker-to-worker invocation, no edge routing.
-      response = await binding.fetch(request, {
-        signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
-      });
-    } else {
-      // Dev without the binding: plain internet fetch to the forum.
-      response = await fetch(RELAY_ORIGIN + path, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Relay-Token": env.RELAY_TOKEN,
-        },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
-      });
-    }
+    response = await binding.fetch(new Request(RELAY_ORIGIN + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Relay-Key": env.RELAY_KEY },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
+    }));
   } catch {
-    return null; // forum unreachable — the credential path fails closed
+    return null; // forum unreachable: the credential path fails closed
   }
-
   if (!response.ok) return null;
-
   try {
     return await response.json();
   } catch {
@@ -96,17 +59,13 @@ async function relayCall(env, path, body) {
 }
 
 export async function relayVerify(env, username, password) {
-  return relayCall(env, "/api/relay/password-verify", { username, password });
-}
-
-export async function relaySet(env, username, password) {
-  return relayCall(env, "/api/relay/password-set", { username, password });
-}
-
-export async function relayRevokeAll(env, userId) {
-  return relayCall(env, "/api/relay/session-revoke-all", { userId: Number(userId) });
+  return relayCall(env, "/password-verify", { username, password });
 }
 
 export async function relayTotpVerify(env, userId, code) {
-  return relayCall(env, "/api/relay/totp-verify", { userId: Number(userId), code });
+  return relayCall(env, "/totp-verify", { userId: Number(userId), code });
+}
+
+export async function relayEndSessions(env, userId) {
+  return relayCall(env, "/sessions-end", { userId: Number(userId) });
 }

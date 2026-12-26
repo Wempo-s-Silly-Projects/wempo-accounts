@@ -16,19 +16,20 @@
 // GNU Affero General Public License along with this program.  If not,
 // see <https://www.gnu.org/licenses/>
 
-// Relay wiring tests (mock FORUM_WORKER): the credential relay client rides
-// the forum relay contract — service-bound
-// POST to https://relay.internal/api/relay/*, the X-Relay-Token header as
-// the whole auth, redacted JSON back, and a graceful null on every
-// degraded path (unconfigured token, unfetchable forum, non-2xx, bad JSON).
+// Relay wiring tests (mock FORUM_RELAY binding): the credential relay
+// client calls the forum's SignInRelay entrypoint ONLY through the service
+// binding — POST https://relay.internal/<path>, X-Relay-Key = env.RELAY_KEY,
+// JSON back — and answers null on every degraded path (no binding, no key,
+// unreachable forum, non-2xx, bad JSON). There is no other network path.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
-import { relayVerify, relaySet, relayRevokeAll } from "../api/relay.mjs";
+import * as relay from "../api/relay.mjs";
+import { relayVerify, relayTotpVerify, relayEndSessions } from "../api/relay.mjs";
 
-const TOKEN = "relay-test-token-abc123";
+const KEY = "lab-key-accounts-0000000000000000000000";
 
-// The mock binding: records every request and answers from a canned map.
 function mockBinding(responder) {
   const calls = [];
   return {
@@ -45,77 +46,87 @@ function jsonBinding(body, status = 200) {
 }
 
 function envWith(binding) {
-  return { RELAY_TOKEN: TOKEN, FORUM_WORKER: binding };
+  return { RELAY_KEY: KEY, FORUM_RELAY: binding };
 }
 
-test("relayVerify asks the forum worker over the service binding with the token header", async () => {
-  const binding = jsonBinding({ valid: true, user: { id: 7, username: "wempos", role: "admin" } });
+test("relayVerify calls the forum over the FORUM_RELAY binding with X-Relay-Key", async () => {
+  const binding = jsonBinding({ valid: true, user: { id: 7, username: "wempos" } });
   const answer = await relayVerify(envWith(binding), "wempos", "letmein-please");
-
   assert.equal(answer.valid, true);
-  assert.equal(answer.user.username, "wempos");
-
   assert.equal(binding.calls.length, 1, "exactly one subrequest");
   const request = binding.calls[0];
   const url = new URL(request.url);
-  assert.equal(url.origin, "https://relay.internal", "the sibling-workers.dev lane is the binding, not the edge");
-  assert.equal(url.pathname, "/api/relay/password-verify");
-  assert.equal(request.headers.get("X-Relay-Token"), TOKEN, "the token is the whole relay auth");
+  assert.equal(url.origin, "https://relay.internal");
+  assert.equal(url.pathname, "/password-verify");
+  assert.equal(request.method, "POST");
+  assert.equal(request.headers.get("X-Relay-Key"), KEY);
+  assert.equal(request.headers.get("X-Relay-Token"), null, "the old shared header is gone");
+  assert.equal(request.headers.get("X-Relay-Worker"), null, "no caller name rides a header");
   assert.equal(request.headers.get("Content-Type"), "application/json");
   assert.deepEqual(await request.json(), { username: "wempos", password: "letmein-please" });
 });
 
-test("relaySet rides the same lane (the phase-3 password lane, wired today)", async () => {
-  const binding = jsonBinding({ changed: true, user: { id: 7, username: "wempos" } });
-  const answer = await relaySet(envWith(binding), "wempos", "brand-new-password");
+test("relayTotpVerify and relayEndSessions use the contract paths and bodies", async () => {
+  const totp = jsonBinding({ valid: true });
+  assert.deepEqual(await relayTotpVerify(envWith(totp), "7", "123456"), { valid: true });
+  assert.equal(new URL(totp.calls[0].url).pathname, "/totp-verify");
+  assert.deepEqual(await totp.calls[0].json(), { userId: 7, code: "123456" });
 
-  assert.equal(answer.changed, true);
-  assert.equal(new URL(binding.calls[0].url).pathname, "/api/relay/password-set");
+  const end = jsonBinding({ revoked: 3 });
+  assert.deepEqual(await relayEndSessions(envWith(end), 7), { revoked: 3 });
+  assert.equal(new URL(end.calls[0].url).pathname, "/sessions-end");
+  assert.deepEqual(await end.calls[0].json(), { userId: 7 });
 });
 
-test("relayRevokeAll rides the same lane (the true sign-out-everywhere leg, count-only answer)", async () => {
-  const binding = jsonBinding({ revoked: 3 });
-  const answer = await relayRevokeAll(envWith(binding), 7);
-
-  assert.deepEqual(answer, { revoked: 3 });
-  assert.equal(new URL(binding.calls[0].url).pathname, "/api/relay/session-revoke-all");
-  assert.deepEqual(await binding.calls[0].clone().json(), { userId: 7 });
-});
-
-test("an unconfigured RELAY_TOKEN is a null answer with NO subrequest (fail closed)", async () => {
-  const binding = jsonBinding({ valid: true });
-  for (const token of [undefined, "", 42]) {
-    const env = { RELAY_TOKEN: token, FORUM_WORKER: binding };
-    assert.equal(await relayVerify(env, "wempos", "x"), null);
+test("no binding means no call at all: the client never falls back to the internet", async () => {
+  const realFetch = globalThis.fetch;
+  let internetCalls = 0;
+  globalThis.fetch = async () => {
+    internetCalls += 1;
+    return new Response(JSON.stringify({ valid: true }), { status: 200 });
+  };
+  try {
+    for (const binding of [undefined, null, {}, { fetch: "nope" }]) {
+      assert.equal(await relayVerify({ RELAY_KEY: KEY, FORUM_RELAY: binding }, "wempos", "x"), null);
+    }
+    // The old binding name does nothing either.
+    const old = jsonBinding({ valid: true });
+    assert.equal(await relayVerify({ RELAY_KEY: KEY, FORUM_WORKER: old }, "wempos", "x"), null);
+    assert.equal(old.calls.length, 0);
+  } finally {
+    globalThis.fetch = realFetch;
   }
-  assert.equal(binding.calls.length, 0, "the forum worker is never asked without the token");
-});
-
-test("a non-2xx relay answer is a null, a thrown fetch is a null", async () => {
-  const rejecting = await relayVerify(
-    envWith(mockBinding(() => { throw new Error("edge down"); })),
-    "wempos",
-    "x",
-  );
-  assert.equal(rejecting, null, "an unreachable forum must never surface as an error");
-
-  const erroring = await relayVerify(
-    envWith(jsonBinding({ error: "Relay refused." }, 403)),
-    "wempos",
-    "x",
-  );
-  assert.equal(erroring, null);
-});
-
-test("a non-JSON relay answer is a null (the caller keeps its failure path)", async () => {
-  const binding = mockBinding(() => new Response("<html>502</html>", { status: 200 }));
-  assert.equal(await relayVerify(envWith(binding), "wempos", "x"), null);
-});
-
-test("credential material never rides back: a hash-bearing answer is not this client's problem — responses are read as JSON only, and no password set/verify happens on this worker", async () => {
-  // The structural pin: the relay client module contains NO SQL, no D1, and
-  // no pepper reading — the forum side owns every secret.
-  const { readFileSync } = await import("node:fs");
+  assert.equal(internetCalls, 0, "global fetch is never used");
   const source = readFileSync(new URL("../api/relay.mjs", import.meta.url), "utf8");
-  assert.doesNotMatch(source, /prepare\(|PASSWORD_PEPPER|password_hash/);
+  assert.doesNotMatch(source, /[^.]\bfetch\(/, "only binding.fetch appears in the relay client");
+  assert.doesNotMatch(source, /wempos-forum\.com/, "no public forum origin in the relay client");
+});
+
+test("a missing RELAY_KEY is a null answer with NO subrequest (fail closed)", async () => {
+  const binding = jsonBinding({ valid: true });
+  for (const key of [undefined, "", 42]) {
+    assert.equal(await relayVerify({ RELAY_KEY: key, FORUM_RELAY: binding }, "wempos", "x"), null);
+  }
+  assert.equal(binding.calls.length, 0);
+});
+
+test("a non-2xx answer, a thrown fetch, or non-JSON is a null", async () => {
+  assert.equal(await relayVerify(envWith(mockBinding(() => { throw new Error("down"); })), "w", "x"), null);
+  assert.equal(await relayVerify(envWith(jsonBinding({ error: "refused" }, 403)), "w", "x"), null);
+  assert.equal(await relayVerify(envWith(mockBinding(() => new Response("<html>", { status: 200 }))), "w", "x"), null);
+});
+
+test("the relay client cannot set a password: no set verb exists", () => {
+  assert.equal(relay.relaySet, undefined);
+  const source = readFileSync(new URL("../api/relay.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /password-set|prepare\(|PASSWORD_PEPPER|password_hash/);
+  for (const file of ["../api/accounts.mjs", "../api/manage.mjs", "../api/sso.mjs", "../api/ticket-redeem.mjs", "../worker.mjs"]) {
+    assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /password-set|relaySet/, file);
+  }
+});
+
+test("wrangler.toml binds FORUM_RELAY to the SignInRelay entrypoint with caller props", () => {
+  const toml = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
+  assert.match(toml, /\[\[services\]\]\nbinding = "FORUM_RELAY"\nservice = "wempos-forum"\nentrypoint = "SignInRelay"\n\n  \[services\.props\]\n  caller = "accounts"/);
+  assert.doesNotMatch(toml, /FORUM_WORKER/);
 });

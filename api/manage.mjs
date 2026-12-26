@@ -20,15 +20,9 @@
 // management"): the signed-in page's lanes, behind requireCsrf (same-origin +
 // live session + X-CSRF-Token) exactly like logout:
 //
-//   POST /api/password/change  { currentPassword, newPassword }
-//     The password change through the CREDENTIAL RELAY. The current password
-//     is re-proofed with /api/relay/password-verify, the new one is stored by
-//     the forum with /api/relay/password-set (the Make Account verb). Accounts
-//     never sees a pepper, stores no hash material, logs nothing, and answers
-//     with no password material. A wrong current password is a clean 403 that
-//     touches nothing; a degraded/refused relay on either leg fails closed
-//     503 — and because the set leg is one atomic UPDATE forum-side (register
-//     pins its contract), the old password stays untouched by construction.
+//   POST /api/password/change
+//     Gone (410): passwords are set in one place only, the forum's own
+//     settings page. The answer points there.
 //
 //   GET  /api/sessions
 //     The caller's OWN wa_sso_sessions rows, live ones only (expires_at in
@@ -42,31 +36,20 @@
 //     cookie (and tells the page with signedOut: true).
 //
 //   POST /api/sessions/revoke-all
-//     The TRUE sign-out-everywhere: the member-sites leg runs FIRST through
-//     the forum's token-gated /api/relay/session-revoke-all (the
-//     forum's wempo_session lives in the one `sessions`
-//     table — one user_id-scoped DELETE there signs the member out of every
-//     member site; accounts never writes `sessions` directly), then the
-//     accounts' OWN rows go (the calling one INCLUDED — signedOut: true +
-//     the expired cookie), then every still-pending wa_login_ticket (the
-//     ≤60s re-entry hole). A null/degraded relay answer is a fail-closed
-//     503 with nothing deleted — no partial success, ever.
+//     The TRUE sign-out-everywhere: the forum leg runs FIRST through the
+//     SignInRelay /sessions-end call (the forum ends every forum session and
+//     bumps users.auth_epoch, which also kills every Accounts session for
+//     this user, see api/core/auth.mjs), then the accounts' OWN rows go (the
+//     calling one INCLUDED: signedOut: true + the expired cookie), then every
+//     still-pending wa_login_ticket. A null/degraded relay answer is a
+//     fail-closed 503 with nothing deleted: no partial success, ever.
 //
-// Rate limits: the global write/read tiers run in worker.mjs's dispatch (the
-// logout pattern); the password lane adds its own strict WA_PASSWORD tier as
-// an IP pass then an account pass, BOTH before any relay call (constants.mjs).
-// TOTP is deliberately absent — the owner gates TOTP writes (forum columns).
+// Rate limits: the global write/read tiers run in worker.mjs's dispatch.
 import { expiredCookie, readSession, requireCsrf } from "./core/auth.mjs";
 import { nowSeconds } from "./core/crypto.mjs";
-import { HttpError, json, readJson, rateLimit } from "./core/http.mjs";
-import { relayRevokeAll, relaySet, relayVerify } from "./relay.mjs";
-
-// The shared fail-closed copy for every relay leg that could not establish
-// its fact (unreachable, refused token, non-ok, a shape we can't trust).
-// A 503 here never claims success and never distinguishes the fault.
-const RELAY_UNAVAILABLE =
-  "Password changes are temporarily unavailable, so nothing was changed. " +
-  "Try again in a moment.";
+import { HttpError, json, readJson } from "./core/http.mjs";
+import { relayEndSessions } from "./relay.mjs";
+import { FORUM_SETTINGS_URL } from "../constants.mjs";
 
 // The sign-out-everywhere leg's own fail-closed copy (same shared tone, the
 // right fact: NOTHING was deleted if the relay leg could not establish it —
@@ -80,69 +63,11 @@ const RELAY_SESSION_UNAVAILABLE =
 // 64-hex lesson, one size down.
 const SESSION_ID_PATTERN = /^[0-9a-f]{32}$/;
 
-// Strict response validation (the login/register style, one step further):
-// a password-verify answer is trusted only when EVERY field it leans on is
-// the field it expects — the verdict is a real true, and the user payload
-// matches the CALLING session exactly (right row, right account, no relay
-// answer about anyone else is ever honored). A well-formed { valid: false }
-// is the forum's clean wrong-password verdict; anything else — including a
-// 200-with-wrong-shape — is the degraded path, not a credential answer.
-function verifyEstablished(answer, session) {
-  return Boolean(
-    answer &&
-      answer.valid === true &&
-      answer.user &&
-      typeof answer.user === "object" &&
-      Number(answer.user.id) === Number(session.user.id) &&
-      answer.user.username === session.user.username,
-  );
-}
-
-// The 12–128 new-password rule, register's validateNewCredentials rule and
-// copy exactly (api/register.mjs) — the same public shape the relay will
-// re-check under the forum's own isValidPassword before storing anything.
-function passwordShape(body) {
-  const currentPassword = typeof body.currentPassword === "string" ? body.currentPassword : "";
-  const newPassword = typeof body.newPassword === "string" ? body.newPassword : "";
-  if (currentPassword.length < 1 || currentPassword.length > 128 || newPassword.length === 0) {
-    throw new HttpError(400, "Enter your current and new password.");
-  }
-  if (newPassword.length < 12 || newPassword.length > 128) {
-    throw new HttpError(400, "Password must be 12–128 characters long.");
-  }
-  return { currentPassword, newPassword };
-}
-
-async function handlePasswordChangeRoute(request, env) {
-  const session = await requireCsrf(request, env);
-  if (!session.user) throw new HttpError(401, "Please sign in to do that.");
-  // The strict tiers BEFORE the body is even read, and before any relay
-  // call ever happens: the IP pass, then the account pass (the totp
-  // keyed-by-id pattern — one username cannot be hammered through this
-  // lane from rotating IPs), the login route's gate ordering.
-  await rateLimit(request, env, "password");
-  await rateLimit(request, env, "password", "user:" + Number(session.user.id));
-  const body = await readJson(request);
-  const { currentPassword, newPassword } = passwordShape(body);
-
-  // Leg 1 — the current password is re-proofed by the forum (the pepper
-  // never rides this worker). null (degraded/unrefused) is NOT a wrong
-  // password: a config fault answers 503 and touches nothing. Only the
-  // forum's own { valid: false } is the clean 403.
-  const verdict = await relayVerify(env, session.user.username, currentPassword);
-  if (verdict === null) throw new HttpError(503, RELAY_UNAVAILABLE);
-  if (verdict.valid !== true) throw new HttpError(403, "The current password is incorrect.");
-  if (!verifyEstablished(verdict, session)) throw new HttpError(503, RELAY_UNAVAILABLE);
-
-  // Leg 2 — the forum writes the new hash in ONE atomic UPDATE (username-
-  // keyed; register pins the answer contract). A refused/degraded set leaves
-  // the old password untouched: nothing was written, nothing is cleaned up,
-  // and the caller learns the same shared-toned 503.
-  const answer = await relaySet(env, session.user.username, newPassword);
-  if (!answer || answer.changed !== true) throw new HttpError(503, RELAY_UNAVAILABLE);
-
-  // No password material in any answer — not the new one, not the old one.
-  return json({ changed: true });
+function handlePasswordChangeRoute() {
+  return json({
+    error: "passwords are changed on the forum now! head to your forum settings: " + FORUM_SETTINGS_URL,
+    settingsUrl: FORUM_SETTINGS_URL,
+  }, 410);
 }
 
 async function handleSessionsListRoute(request, env) {
@@ -207,15 +132,12 @@ async function handleSessionRevokeAllRoute(request, env) {
   if (!session.user) throw new HttpError(401, "Please sign in to do that.");
   const userId = Number(session.user.id);
 
-  // Leg 0 — the member sites. The forum's wempo_session hashes into the
-  // `sessions` table on the shared D1, so
-  // the FORUM's token-gated relay route (a single user_id-scoped DELETE)
-  // signs the member out of every member site at once. Accounts never
-  // touches `sessions` directly (the wa_-only discipline stands; the relay
-  // leg is the point). THE RELAY LEG RUNS FIRST and a null/degraded answer
-  // is a fail-closed 503 with NOTHING deleted — a "sign out everywhere"
-  // that only half-worked must never exist: no partial success, ever.
-  const sites = await relayRevokeAll(env, userId);
+  // Leg 0 — the forum. /sessions-end ends every forum session and bumps
+  // users.auth_epoch, so the blog and chat drop theirs at their next status
+  // check. Accounts never touches `sessions` directly. THE RELAY LEG RUNS
+  // FIRST and a null/degraded answer is a fail-closed 503 with NOTHING
+  // deleted: no partial success, ever.
+  const sites = await relayEndSessions(env, userId);
   if (!sites || typeof sites.revoked !== "number") {
     throw new HttpError(503, RELAY_SESSION_UNAVAILABLE);
   }
@@ -247,7 +169,7 @@ async function handleSessionRevokeAllRoute(request, env) {
 
 export async function handleManageRoutes(request, env, path, method) {
   if (path === "/api/password/change" && method === "POST") {
-    return handlePasswordChangeRoute(request, env);
+    return handlePasswordChangeRoute();
   }
   if (path === "/api/sessions" && method === "GET") {
     return handleSessionsListRoute(request, env);

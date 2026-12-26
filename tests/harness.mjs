@@ -82,7 +82,7 @@ export function fakeLimiter(fail = false) {
 export function limiters(fails = {}) {
   const env = {};
   const fakes = {};
-  for (const name of ["LOGIN", "REGISTER", "PASSWORD", "REDEEM", "TOTP", "READ", "WRITE"]) {
+  for (const name of ["LOGIN", "REDEEM", "TOTP", "READ", "WRITE"]) {
     const fake = fakeLimiter(Boolean(fails[name.toLowerCase()]));
     env["WA_" + name + "_RATE_LIMITER"] = fake;
     fakes[name.toLowerCase()] = fake;
@@ -101,27 +101,23 @@ export function usersRow(overrides = {}) {
     role: "moderator", // stored vocabulary — publicRole renders 'admin'
     totp_enabled: 0,
     totp_secret: null,
+    auth_epoch: 0,
     ...overrides,
   };
 }
 
-// The users read routes: identity by username_key, the session join.
-export function dbFor(user = usersRow(), sessionRow = null, { filterWords } = {}) {
-  const filteredWords = filterWords instanceof Map ? filterWords : new Map();
+// The users read routes: identity by username_key, the session join, the
+// active-ban probe (`banned` answers a row for that user id).
+export function dbFor(user = usersRow(), sessionRow = null, { banned = false } = {}) {
   return fakeDb([
+    { test: (sql) => sql.includes("FROM bans WHERE user_id = ?"),
+      first: async (bound) => (banned && Number(bound[0]) === user.id ? { 1: 1 } : null) },
     { test: (sql) => sql.includes("FROM users WHERE username_key = ?"),
       first: async () => user },
     { test: (sql) => sql.includes("FROM users WHERE id = ? LIMIT 1"),
       first: async (bound) => (Number(bound[0]) === user.id ? user : null) },
-    { test: (sql) => sql.startsWith("INSERT INTO users"),
-      run: async () => ({ changes: 1, last_row_id: user.id }) },
     { test: (sql) => sql.includes("FROM wa_sso_sessions s LEFT JOIN users u"),
       first: async () => sessionRow },
-    // The shared username-filter list (register's read-only site_settings
-    // lookup): an empty desk list applies — the two filter passes are no-ops.
-    { test: (sql) => sql.includes("FROM site_settings WHERE key = ?"),
-      first: async (bound) => (filteredWords.has(String(bound[0])) ?
-        { value: filteredWords.get(String(bound[0])), updated_at: nowSeconds } : null) },
   ]);
 }
 
@@ -149,60 +145,44 @@ export async function dispatch(request, env) {
   return worker.fetch(request, env, undefined);
 }
 
-// The credential-relay FORUM_WORKER fake (the mock binding, relay.test.mjs's
-// shape): canned answers for the three relay verbs the accounts client calls —
-// password-verify (whose verdict `verify` flips to { valid: false }),
-// password-set (`set` false answers the forum's own 400), and
-// session-revoke-all (`revokeAll` answers N member-site sessions removed).
-// `fail` throws like an unreachable edge. `imposter` answers a VALID password
-// with the WRONG user payload, for the strict-validation pin. Calls are
-// recorded so tests can pin "no relay call happened" and the exact leg order.
+// A fake test key (never a real secret): at least 32 characters.
+export const RELAY_KEY = "lab-key-accounts-0000000000000000000000";
+
+// The FORUM_RELAY binding fake (the forum's SignInRelay entrypoint): canned
+// answers for /password-verify (`verify` false → { valid: false }),
+// /totp-verify (`totp`), and /sessions-end (`revokeAll` sessions ended).
+// `fail` throws like an unreachable forum; `imposter` answers a valid
+// password with the wrong user; `revokeRefuse` answers 403. A wrong
+// X-Relay-Key answers 403, like the real entrypoint. Calls are recorded.
 export function relayWorker({
-  verify = true, set = true, fail = false, imposter = false,
-  revokeAll = 2, revokeRefuse = false, token = "relay-test-token",
+  verify = true, totp = true, fail = false, imposter = false,
+  revokeAll = 2, revokeRefuse = false, key = RELAY_KEY,
 } = {}) {
   const calls = [];
+  const answer = (body, status = 200) => new Response(JSON.stringify(body), {
+    status, headers: { "Content-Type": "application/json" },
+  });
   return {
     calls,
-    token,
+    key,
     async fetch(request) {
       const body = await request.clone().json();
       calls.push({ url: request.url, headers: request.headers, body });
       if (fail) throw new Error("edge down");
-      if (request.headers.get("X-Relay-Token") !== token) {
-        return new Response(JSON.stringify({ error: "Relay refused." }), { status: 403 });
-      }
+      if (request.headers.get("X-Relay-Key") !== key) return answer({ error: "refused" }, 403);
       const path = new URL(request.url).pathname;
-      if (path === "/api/relay/password-set") {
-        if (!set) {
-          return new Response(JSON.stringify({ error: "Enter a username and a valid password." }), { status: 400 });
-        }
-        return new Response(
-          JSON.stringify({ changed: true, user: { id: body.username === "wempos" ? 7 : 99, username: body.username } }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
+      if (path === "/password-verify") {
+        if (!verify) return answer({ valid: false });
+        return answer(imposter
+          ? { valid: true, user: { id: 99, username: "imposter" } }
+          : { valid: true, user: { id: 7, username: "wempos" } });
       }
-      if (path === "/api/relay/password-verify") {
-        if (!verify) return new Response(JSON.stringify({ valid: false }), { status: 200 });
-        return new Response(
-          JSON.stringify(
-            imposter
-              ? { valid: true, user: { id: 99, username: "imposter" } }
-              : { valid: true, user: { id: 7, username: "wempos" } },
-          ),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
+      if (path === "/totp-verify") return answer({ valid: totp });
+      if (path === "/sessions-end") {
+        if (revokeRefuse) return answer({ error: "refused" }, 403);
+        return answer({ revoked: revokeAll });
       }
-      if (path === "/api/relay/session-revoke-all") {
-        if (revokeRefuse) {
-          return new Response(JSON.stringify({ error: "Relay refused." }), { status: 403 });
-        }
-        return new Response(
-          JSON.stringify({ revoked: revokeAll }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      return new Response(JSON.stringify({ valid: false }), { status: 200 });
+      return answer({ error: "Not found." }, 404);
     },
   };
 }

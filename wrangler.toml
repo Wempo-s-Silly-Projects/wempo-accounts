@@ -42,8 +42,8 @@ run_worker_first = true
 
 # Shared production D1: the SAME database_id as the forum's FORUM_DB — one
 # account registry lives there (the owner's explicit call). Accounts may CREATE/READ/WRITE only wa_-prefixed tables
-# (migrations/0001) and READS the forum users table for identity; every
-# password verify/set rides the FORUM_WORKER relay below.
+# (migrations/0001) and READS the forum users and bans tables; every
+# password check rides the FORUM_RELAY binding below.
 [[d1_databases]]
 binding = "FORUM_DB"
 database_name = "wempo-forum-data"
@@ -60,30 +60,9 @@ namespace_id = "614202610144101"
 limit = 10
 period = 60
 
-# Make Account (§4b): account creation shares login's strict tier — the
-# INSERT + relay sequence is exactly the credential-weight class a fresh
-# account creation is.
-[[ratelimits]]
-name = "WA_REGISTER_RATE_LIMITER"
-namespace_id = "614202610144105"
-[ratelimits.simple]
-limit = 10
-period = 60
-
 [[ratelimits]]
 name = "WA_TOTP_RATE_LIMITER"
 namespace_id = "614202610144102"
-[ratelimits.simple]
-limit = 10
-period = 60
-
-# Account management (the signed-in page's password-change lane): the two
-# relay legs are the same credential weight as login, so they ride their own
-# strict tier — handlers make an IP pass then an account pass, both BEFORE
-# any relay call (api/manage.mjs).
-[[ratelimits]]
-name = "WA_PASSWORD_RATE_LIMITER"
-namespace_id = "614202610144106"
 [ratelimits.simple]
 limit = 10
 period = 60
@@ -95,11 +74,9 @@ namespace_id = "614202610144103"
 limit = 180
 period = 60
 
-# The SSO redeem lane (api/sso.mjs): the service-binding leg carries no
-# browser IP, so the throttle keys on the validated relay/worker identity —
-# one bucket per calling worker (or the token when no slug header rides the
-# call). Every redeem is a D1 UPDATE + SELECT, so this lane gets its own
-# tier instead of riding the read limiter.
+# The TicketRedeem entrypoint (api/ticket-redeem.mjs): a service-binding
+# call carries no browser IP, so the throttle keys on the calling worker's
+# ctx.props.caller (one bucket per caller and verb).
 [[ratelimits]]
 name = "WA_REDEEM_RATE_LIMITER"
 namespace_id = "614202610144107"
@@ -114,11 +91,21 @@ namespace_id = "614202610144104"
 limit = 45
 period = 60
 
-# Credential relay: DIRECT invocation of the forum worker (same account).
-# A same-zone fetch to a SIBLING workers.dev script 404s at the edge without
-# entering the forum worker, so the relay rides a
-# service binding: no hop, no interception, token still required. The forum
-# worker keeps the pepper; Accounts must NEVER see a password hash.
+# Credential relay: the forum's SignInRelay named entrypoint, reached ONLY
+# through this service binding (no plain-internet path). The props tell the
+# forum who is calling; the RELAY_KEY secret is this worker's own key on top.
+# The forum keeps the pepper; Accounts must NEVER see a password hash.
 [[services]]
-binding = "FORUM_WORKER"
+binding = "FORUM_RELAY"
 service = "wempos-forum"
+entrypoint = "SignInRelay"
+
+  [services.props]
+  caller = "accounts"
+
+# Secrets (entered by the owner, never committed):
+#   RELAY_KEY                 this worker's key for SignInRelay
+#   REDEEM_KEYS_FORUM         accepted TicketRedeem keys per caller,
+#   REDEEM_KEYS_FORUM_BETA    space-separated (rotation: add new, switch the
+#   REDEEM_KEYS_CHAT          caller, drop old), each at least 32 characters
+#   REDEEM_KEYS_BLOG
