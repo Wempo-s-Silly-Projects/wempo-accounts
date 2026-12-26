@@ -1,16 +1,14 @@
 # Wempo Accounts
 
 Wempo Accounts is the one place your Wempo account lives. You make your
-account here, sign in here, and Accounts signs you into
-[Wempo's Forum](https://wempos-forum.com) without a second login.
+account on [Wempo's Forum](https://wempos-forum.com/signin), and with it you
+can sign in here and be signed into the forum without a second login.
 
 - **Live:** <https://accounts.wempos-forum.com>
 - **Source:** <https://github.com/Wempo-s-Silly-Projects/wempo-accounts>
 
 ## What you can do
 
-- **Make an account** — pick a username and password. The forum's username
-  rules and word filter apply.
 - **Sign in** — username and password with rate limiting. If your
   account has two-factor authentication turned on, Accounts asks for your
   6-digit code as a second step.
@@ -32,7 +30,7 @@ two-factor turned on.
    `https://beta.wempos-forum.com`). Wempo Chat beta
    (`https://chat.wempos-forum.com`) does the same for
    employee sign-in.
-2. You sign in (or make an account). The page then calls
+2. You sign in. The page then calls
    `POST /api/sso/ticket` with that `return` value. Accounts only accepts a
    `return` that exactly matches an allowed site origin — no partial or
    pattern matches, so there are no open redirects.

@@ -9,18 +9,17 @@ accounts and sign in; the forum trusts it through a one-time ticket handoff.
 | Piece | Where | Role |
 | --- | --- | --- |
 | Worker entry | `worker.mjs` | Routes `/api/*` to `api/accounts.mjs`; everything else is served from `public/` with the same security headers. |
-| Sign-in, register, session | `api/accounts.mjs`, `api/register.mjs`, `api/core/auth.mjs` | `POST /api/login`, `POST /api/register`, `GET /api/me`, `POST /api/logout`. |
+| Sign-in, session | `api/accounts.mjs`, `api/core/auth.mjs` | `POST /api/login`, `GET /api/me`, `POST /api/logout`. |
 | Single sign-on | `api/sso.mjs` | `POST /api/sso/ticket` (browser), `POST /api/sso/redeem` (forum worker only). |
 | Account management | `api/manage.mjs` | `POST /api/password/change`, `GET /api/sessions`, `POST /api/sessions/revoke`, `POST /api/sessions/revoke-all`. |
 | Credential relay client | `api/relay.mjs` | Calls the forum worker for password verify, password set, and revoke-all-sessions. |
-| Page | `public/index.html`, `public/js/accounts.js` | One page with three states: sign in, make account, manage account. |
+| Page | `public/index.html`, `public/js/accounts.js` | One page with two states: sign in, manage account. |
 
 ## Data
 
 Accounts shares the forum's D1 database.
 
-- **Reads:** the forum's `users` table (identity, role, two-factor state) and
-  the username word filter in `site_settings`.
+- **Reads:** the forum's `users` table (identity, role, two-factor state).
 - **Owns:** `wa_sso_sessions` (Accounts sessions: token hash, CSRF token,
   public `session_id`, expiry) and `wa_login_tickets` (ticket hash, user,
   `return_site`, expiry, redeemed time and redeeming worker). See
@@ -28,10 +27,8 @@ Accounts shares the forum's D1 database.
 - **Never touches:** password hashes or the password pepper. Those live only
   in the forum worker.
 
-The one exception to "read only" on `users` is account creation: `POST
-/api/register` inserts the new `users` row with a placeholder password, then
-asks the forum to set the real hash. If the forum can't be reached, the new
-row is deleted and registration fails.
+Accounts never writes to `users`: new accounts are made on the forum, and
+`POST /api/register` answers 410 with where to go.
 
 ## Credentials stay in the forum
 
@@ -103,7 +100,6 @@ in `constants.mjs`:
 | Tier | Limit | Used by |
 | --- | --- | --- |
 | login | 10 / min | sign-in, ticket minting |
-| register | 10 / min | account creation |
 | totp | 10 / min | two-factor codes |
 | password | 10 / min | password change |
 | redeem | 30 / min | ticket redeem, keyed by calling worker |

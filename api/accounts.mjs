@@ -40,7 +40,6 @@ import { HttpError, json, rateLimit, readJson, securityHeaders } from "./core/ht
 import { verifyTotpCode } from "./core/totp.mjs";
 import { userByUsernameKey, publicUser, totpSecretFor } from "./core/auth.mjs";
 import { relayTotpVerify, relayVerify } from "./relay.mjs";
-import { handleRegisterRoute } from "./register.mjs";
 import { handleSsoRoutes } from "./sso.mjs";
 import { handleManageRoutes } from "./manage.mjs";
 import { isValidUsername } from "./usernames.mjs";
@@ -152,7 +151,9 @@ export async function handleAccountRoutes(request, env, url, path, method, ctx) 
     return handleLoginRoute(request, env);
   }
   if (path === "/api/register" && method === "POST") {
-    return handleRegisterRoute(request, env);
+    // New accounts are made on the forum. Pages opened before this change can
+    // still send the old form, so the answer says where to go.
+    throw new HttpError(410, "New accounts are made on Wempo's Forum now. Go to wempos-forum.com/signin.");
   }
   if (path === "/api/me" && method === "GET") {
     return handleMeRoute(request, env);
