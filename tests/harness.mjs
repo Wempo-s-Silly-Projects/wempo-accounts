@@ -43,7 +43,7 @@ export function fakeDb(routes) {
       statement.first = async () => {
         executed.push({ sql, bound: statement.bound });
         const route = find(sql);
-        return route && route.first ? await route.first(statement.bound) : null;
+        return route && route.first ? await route.first(statement.bound, sql) : null;
       };
       statement.run = async () => {
         executed.push({ sql, bound: statement.bound });
@@ -105,12 +105,27 @@ export function usersRow(overrides = {}) {
   };
 }
 
+// Keep only the plain column names listed between SELECT and FROM.
+export function projectRow(sql, row) {
+  if (!row) return row;
+  const match = /^SELECT\s+(.+?)\s+FROM\s/is.exec(String(sql));
+  if (!match) return row;
+  const names = match[1].split(",").map((name) => name.trim());
+  if (names.some((name) => !/^[a-z_]+$/.test(name))) return row;
+  return Object.fromEntries(names.filter((name) => name in row).map((name) => [name, row[name]]));
+}
+
 // The users read routes: identity by username_key, the session join.
 export function dbFor(user = usersRow(), sessionRow = null, { filterWords } = {}) {
   const filteredWords = filterWords instanceof Map ? filterWords : new Map();
   return fakeDb([
+    // Honest projection: only the columns the SELECT names come back, so a
+    // column a route forgets to read is missing here too.
     { test: (sql) => sql.includes("FROM users WHERE username_key = ?"),
-      first: async () => user },
+      first: async (bound, sql) => projectRow(sql, user) },
+    { test: (sql) => sql.includes("SELECT totp_secret FROM users WHERE id = ?"),
+      first: async (bound) => (Number(bound[0]) === user.id && Number(user.totp_enabled) === 1 ?
+        { totp_secret: user.totp_secret } : null) },
     { test: (sql) => sql.includes("FROM users WHERE id = ? LIMIT 1"),
       first: async (bound) => (Number(bound[0]) === user.id ? user : null) },
     { test: (sql) => sql.startsWith("INSERT INTO users"),

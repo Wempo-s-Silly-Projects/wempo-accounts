@@ -53,6 +53,15 @@ export function cookieValue(request, name) {
 // The login-shaped users projection, read-only over the SHARED users table —
 // identity columns only (the password hash columns are NEVER listed here; not
 // even this worker's code touches them, by design).
+// The 2FA secret (sealed "tsb1." or legacy base32) for the sign-in code
+// step only. Never part of any projection that leaves this worker.
+export async function totpSecretFor(env, userId) {
+  const row = await env.FORUM_DB.prepare(
+    "SELECT totp_secret FROM users WHERE id = ? AND totp_enabled = 1 LIMIT 1",
+  ).bind(Number(userId)).first();
+  return row && typeof row.totp_secret === "string" && row.totp_secret ? row.totp_secret : null;
+}
+
 export async function userByUsernameKey(env, key) {
   return env.FORUM_DB.prepare(
     "SELECT id, username, username_key, role, totp_enabled " +
