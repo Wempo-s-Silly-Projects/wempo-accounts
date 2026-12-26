@@ -6,7 +6,7 @@ copy running takes only a few commands.
 
 ## Setup
 
-1. Install Node.js 22 or newer and [pnpm](https://pnpm.io). This repo uses
+1. Install Node.js 22.18 or newer and [pnpm](https://pnpm.io). This repo uses
    pnpm only — please don't use `npm` or `npx`.
 
    ```bash

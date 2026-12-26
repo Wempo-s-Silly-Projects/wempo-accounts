@@ -4,12 +4,12 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18"
   },
   "scripts": {
     "dev": "wrangler dev",
     "test": "node --test",
-    "deploy": "wrangler deploy"
+    "deploy": "node release.mjs"
   },
   "devDependencies": {
     "wrangler": "latest"
