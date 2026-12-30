@@ -41,7 +41,9 @@ test("closed: every API route answers 410 and says where to go", async () => {
   for (const path of ["/api/login", "/api/logout", "/api/register", "/api/sso/ticket", "/api/sso/redeem", "/api/password"]) {
     const response = await ask(path, { method: "POST", body: "{}" });
     assert.equal(response.status, 410, path);
-    assert.match((await response.json()).error, /wempos-forum\.com\/signin/, path);
+    assert.deepEqual(await response.json(), {
+      error: "Wempo Accounts is closed. Sign in on Wempo's Forum: wempos-forum.com/signin.",
+    }, path);
   }
 });
 
