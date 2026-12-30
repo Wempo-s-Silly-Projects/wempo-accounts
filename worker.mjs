@@ -54,6 +54,22 @@ function canonicalRedirect(url) {
   return Response.redirect(CANONICAL_ORIGIN + url.pathname + url.search, 301);
 }
 
+// CLOSED = "true" (wrangler.toml) turns the whole site off: pages go to the
+// forum's own sign-in, the API answers 410, and nothing reads the database.
+// Take the variable out to open the site again. The redirect is temporary
+// (302, no-store) so no browser remembers it if that happens.
+const FORUM_SIGN_IN = "https://wempos-forum.com/signin";
+
+function closedAnswer(url) {
+  if (url.pathname.startsWith("/api/")) {
+    return json({ error: "Wempo Accounts is closed. Sign in on Wempo's Forum: wempos-forum.com/signin." }, 410);
+  }
+  return secureResponse(new Response(null, {
+    status: 302,
+    headers: { "Cache-Control": "no-store", Location: FORUM_SIGN_IN },
+  }));
+}
+
 function secureResponse(response) {
   const headers = securityHeaders(response.headers);
   return new Response(response.body, {
@@ -92,6 +108,7 @@ async function routeApi(request, env, ctx) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (env.CLOSED === "true") return closedAnswer(url);
     const redirect = canonicalRedirect(url);
     if (redirect) return redirect;
     if ((url.pathname === "/robots.txt" || url.pathname === "/sitemap.xml") &&

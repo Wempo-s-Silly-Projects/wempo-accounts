@@ -34,6 +34,9 @@ enabled = true
 
 [vars]
 VERSION = "1.0.0"
+# The site is closed: pages go to the forum's sign-in and the API answers 410
+# (worker.mjs). Remove this line to open it again.
+CLOSED = "true"
 
 [assets]
 directory = "./public"
