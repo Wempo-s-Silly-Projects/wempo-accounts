@@ -7,6 +7,9 @@ can sign in here and be signed into the forum without a second login.
 - **Live:** <https://accounts.wempos-forum.com>
 - **Source:** <https://github.com/Wempo-s-Silly-Projects/wempo-accounts>
 
+> **Closed.** Sign in on [Wempo's Forum](https://wempos-forum.com/signin) instead. `CLOSED` in
+> `wrangler.toml` sends every page there and turns the API off.
+
 ## What you can do
 
 - **Sign in** — username and password with rate limiting. If your
